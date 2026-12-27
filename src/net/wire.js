@@ -31,6 +31,11 @@ export const slow = (p, t) => ({
   cx: +p.kit,
   sa: +p.saddle,
   ba: +p.barding,
+  fk: +!!p.fast,
+  bc: p.crates,
+  tu: p.turrets,
+  bi: p.buildI || 0,
+  cm: p.charm ? [r3(p.charm.until), p.charm.h.id] : 0,
   pr: gun(p.prim),
   sd: gun(p.side),
   po: p.nades,
@@ -94,8 +99,11 @@ const undo = {
   bs: 'blindStart',
   bu: 'blindUntil',
   pg: 'ping',
+  bc: 'crates',
+  tu: 'turrets',
+  bi: 'buildI',
 };
-const yes = { hu: 'human', b: 'brain', al: 'alive', he: 'helm', cx: 'kit', sa: 'saddle', ba: 'barding', ch: 'bomb', hv: 'heavy' };
+const yes = { hu: 'human', b: 'brain', al: 'alive', he: 'helm', cx: 'kit', fk: 'fast', sa: 'saddle', ba: 'barding', ch: 'bomb', hv: 'heavy' };
 export function patch(p, d, byId) {
   for (const k in d) {
     const v = d[k];
@@ -106,6 +114,7 @@ export function patch(p, d, byId) {
     else if (k === 'jo') p.jolt = v || null;
     else if (k === 'fa') p.fall = v || null;
     else if (k === 'us') p.use = v ? { ...v, t: 0 } : null;
+    else if (k === 'cm') p.charm = v ? { until: v[0], h: byId(v[1]) } : null;
     else if (k === 'dr') p.driver = v < 0 ? null : byId(v);
   }
 }
@@ -128,7 +137,23 @@ export const quick = (p) => [
 ];
 // a drone, as its pilot needs it
 const AIR = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch'];
-export const own = (p) => [p.x, p.y, p.z, p.vx, p.vy, p.vz, p.h, p.crouch, +p.ground, +p.wasJump, p.punchP, p.punchY, p.heat, p.stepAcc, ...(p.fly ? AIR.map((k) => p.fly[k]) : [])];
+export const own = (p) => [
+  p.x,
+  p.y,
+  p.z,
+  p.vx,
+  p.vy,
+  p.vz,
+  p.h,
+  p.crouch,
+  +p.ground,
+  +p.wasJump,
+  p.punchP,
+  p.punchY,
+  p.heat,
+  p.stepAcc,
+  ...(p.fly ? AIR.map((k) => p.fly[k]) : []),
+];
 export function setOwn(p, m) {
   [p.x, p.y, p.z, p.vx, p.vy, p.vz, p.h, p.crouch] = m;
   p.ground = !!m[8];
@@ -144,7 +169,22 @@ export function setOwn(p, m) {
 }
 export const shot = (s) => [s.id, s.w.id, s.by.id, r3(s.x), r3(s.y), r3(s.z), r3(s.vx), r3(s.vy), r3(s.vz), r3(s.t), r3(s.dist)];
 export const nade = (s) => [s.fid, s.id, s.by.id, r3(s.x), r3(s.y), r3(s.z), r3(s.vx), r3(s.vy), r3(s.vz), r3(s.fuse || 0)];
-export const drone = (d) => [d.id, d.by.id, +d.on, r3(d.x), r3(d.y), r3(d.z), r3(d.vx), r3(d.vy), r3(d.vz), r3(d.yaw), r3(d.pitch), r3(d.t0), r3(d.end), +d.duck];
+export const drone = (d) => [
+  d.id,
+  d.by.id,
+  +d.on,
+  r3(d.x),
+  r3(d.y),
+  r3(d.z),
+  r3(d.vx),
+  r3(d.vy),
+  r3(d.vz),
+  r3(d.yaw),
+  r3(d.pitch),
+  r3(d.t0),
+  r3(d.end),
+  +d.duck,
+];
 
 // things that happen: people become their number, weapons their name
 export function packEvent(e) {

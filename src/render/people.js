@@ -132,6 +132,10 @@ export class Body {
       this.hold.rotation.set(tip, 0, 0);
       poseUmbrella(this.cur, p.use ? 0 : opened(g, p), it.mag);
     }
+    if (this.id === 'shield') {
+      this.hold.position.set(0, hy, -0.42 + lean);
+      this.hold.rotation.set(0, 0, 0);
+    }
     this.arms.forEach((m, i) => {
       const sx = i ? 0.25 : -0.25,
         hx = brolly ? (i ? 0.03 : -0.03) : pair ? (i ? 0.2 : -0.2) : i ? 0.15 : 0.05,

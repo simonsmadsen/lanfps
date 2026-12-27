@@ -3,6 +3,7 @@
 import { Game } from '../sim/game.js';
 import { W, THICK, MAYFLY } from '../sim/weapons.js';
 import { facing } from '../sim/map.js';
+import { boxOf } from '../sim/gadgets.js';
 import { patch, setOwn, openEvent, bits } from './wire.js';
 import { Hosting, Guest } from './hosting.js';
 const TAU = Math.PI * 2,
@@ -239,6 +240,7 @@ export class Mirror extends Game {
     }
     const body = m.m ? id(m.m[0]) || home : home,
       other = body !== this.me;
+    if (other) body.cmd = {}; // keys from the last time you were in there
     this.me = body;
     home.body = body === home ? null : body;
     // places
@@ -258,7 +260,7 @@ export class Mirror extends Game {
         const gone = ['p', 'q', 'h'].some((k) => e[k] && typeof e[k] === 'object' && !id(e[k].p));
         if (gone) continue;
         openEvent(e, id);
-        if (quiet && !['round', 'warmup', 'spawn', 'take', 'match', 'over', 'live'].includes(e.type)) continue;
+        if (quiet && !['round', 'warmup', 'spawn', 'take', 'freed', 'match', 'over', 'live'].includes(e.type)) continue;
         if (e.p === this.me && (e.type === 'step' || e.type === 'jump' || e.type === 'land')) continue;
         if (e.type === 'over' && this.flip) e.won = 1 - e.won;
         if (e.type === 'round') for (const p of this.players) p.yaw = facing[p.team];
@@ -307,6 +309,7 @@ export class Mirror extends Game {
       if (s) this.mountSpots[t] = { x: s[0], y: s[1], z: s[2] };
     });
     this.mounts = (r.mt || []).map(([team, x, y, z, yaw]) => ({ team, x, y, z, yaw }));
+    this.raise(r);
     this.clouds = r.cl.map(([n, kind, x, y, z, rad, t0, t1, by]) => same('c' + n, () => ({ kind, x, y, z, r: rad, t0, t1, by: id(by) || this.nobody })));
     this.traps = r.tr.map(([n, x, y, z, nx, nz, len, at, team, by]) => same('t' + n, () => ({ x, y, z, nx, nz, len, at, team, by: id(by) || this.nobody })));
     if (this.things.size > 200)
@@ -316,6 +319,22 @@ export class Mirror extends Game {
       s.clear();
       for (const [n, x, z, t] of L) s.set(n, { x, z, t });
     });
+  }
+  // crates and turrets stand in the world here too, so you bump into them at once
+  raise(r) {
+    if (this.stood === r.cr && this.armed === r.tu) return;
+    const key = JSON.stringify([r.cr, r.tu.map((t) => t.slice(0, 5))]);
+    this.stood = r.cr;
+    this.armed = r.tu;
+    if (key !== this.builtKey) {
+      this.builtKey = key;
+      this.clearBuilt();
+      const put = (kind, id, x, y, z, more) => this.world.add(Object.assign(boxOf(kind, x, y, z), { id, ...more }));
+      this.crates = r.cr.map(([id, x, y, z]) => put('crate', id, x, y, z));
+      this.turrets = r.tu.map(([id, x, y, z, side]) => put('turret', id, x, y, z, { x, y, z, side }));
+      this.built = (this.built || 0) + 1;
+    }
+    r.tu.forEach((t, i) => (this.turrets[i].foe = this.byId(t[5]) || null));
   }
   fly(m) {
     const by = (i) => this.byId(i) || this.nobody,
@@ -333,7 +352,11 @@ export class Mirror extends Game {
       const was = air.get(id),
         d = was || { id, by: by(p), team: by(p).team, t0, r: MAYFLY.size, h: MAYFLY.tall, size: MAYFLY.fat, yaw, pitch };
       // sx, sy, sz: where it was on screen; ty, tp: where its camera turns to
-      Object.assign(d, { sx: was ? d.x : x, sy: was ? d.y : y, sz: was ? d.z : z }, { bx: x, by0: y, bz: z, x, y, z, vx, vy, vz, ty: yaw, tp: pitch, bt: m.t, on: !!on, end, duck: !!duck });
+      Object.assign(
+        d,
+        { sx: was ? d.x : x, sy: was ? d.y : y, sz: was ? d.z : z },
+        { bx: x, by0: y, bz: z, x, y, z, vx, vy, vz, ty: yaw, tp: pitch, bt: m.t, on: !!on, end, duck: !!duck },
+      );
       if (on) d.by.fly = d;
       return d;
     });
@@ -348,6 +371,11 @@ export class Mirror extends Game {
       yaw = p.yaw,
       pitch = p.pitch,
       d = p.fly;
+    if (this.puppet(p)) {
+      this.wait = [];
+      this.slip.x = this.slip.y = this.slip.z = 0;
+      return;
+    }
     if (fresh) this.wait = [];
     setOwn(p, state);
     this.wait = this.wait.filter((c) => c.n > ack);
@@ -374,6 +402,10 @@ export class Mirror extends Game {
       s.z += dz;
       this.miss = Math.max((this.miss || 0) * 0.98, Math.hypot(dx, dy, dz));
     }
+  }
+  // is someone else steering this body, although it is yours?
+  puppet(p) {
+    return !!p.charm && p.charm.h !== this.home;
   }
   settle(p) {
     p.h = Math.min(p.h, 1.8); // no longer riding
@@ -402,7 +434,7 @@ export class Mirror extends Game {
     s.x *= k;
     s.y *= k;
     s.z *= k;
-    if (p.alive && this.live && this.phase !== 'over') {
+    if (p.alive && this.live && this.phase !== 'over' && !this.puppet(p)) {
       const c = { ...p.cmd, n: ++this.seq, dt };
       if (this.wait.length < 160) {
         this.carry(p, c, dt);
@@ -430,7 +462,7 @@ export class Mirror extends Game {
     for (const p of this.players) {
       if (p.use) p.use.t = Math.max(0, this.time - p.use.t0);
       if (!p.alive) continue;
-      if (p === this.me) {
+      if (p === this.me && !this.puppet(p)) {
         const n = last.get(p.id);
         if (n) p.draw = n[13] ? p.draw + (n[13] - p.draw) * Math.min(1, dt * 28) : 0;
         continue;
@@ -501,7 +533,7 @@ export class Mirror extends Game {
     return this.home !== this.nobody && super.canTake(p);
   }
   select(p, s) {
-    if (p.alive && !p.use) this.net.send({ k: 'sel', s });
+    if (p.alive && !p.use && !this.puppet(p)) this.net.send({ k: 'sel', s });
   }
   buy(p, id) {
     if (!this.canBuy(p) || this.whyNot(p, id)) return false;

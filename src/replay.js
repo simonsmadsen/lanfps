@@ -24,8 +24,11 @@ const MIX = ['x', 'y', 'z', 'pitch', 'vx', 'vy', 'vz', 'h', 'crouch', 'punchP', 
     'heat',
     'cur',
     'nadeI',
+    'crates',
+    'turrets',
+    'buildI',
   ],
-  YES = ['alive', 'ground', 'helm', 'heavy', 'bomb', 'kit', 'saddle', 'barding'];
+  YES = ['alive', 'ground', 'helm', 'heavy', 'bomb', 'kit', 'saddle', 'barding', 'fast'];
 const M = MIX.length,
   S = SET.length,
   Y = YES.length,
@@ -70,6 +73,11 @@ const HEARD = new Set([
   'droneUp',
   'droneDown',
   'droneBlow',
+  'clang',
+  'turret',
+  'build',
+  'wreck',
+  'lightning',
   'kill',
 ]);
 const gun = (o) => (o ? { id: o.id, mag: o.mag, res: o.res } : null),
@@ -81,7 +89,7 @@ const gun = (o) => (o ? { id: o.id, mag: o.mag, res: o.res } : null),
   };
 const ray = (p) => [-Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch), -Math.cos(p.yaw) * Math.cos(p.pitch)];
 const GRENADE = { fire: 1, burn: 1, poison: 1, bouncer: 1, vortex: 1, slowfield: 1, blind: 1, fog: 1, trap: 1, mayfly: 1 },
-  BLAST = { fire: 1, bouncer: 1, vortex: 1, launcher: 1, cluster: 1, bomblet: 1, plasma: 1, hammer: 1, trap: 1, mayfly: 1 };
+  BLAST = { fire: 1, bouncer: 1, vortex: 1, launcher: 1, cluster: 1, bomblet: 1, plasma: 1, lasse: 1, hammer: 1, trap: 1, mayfly: 1 };
 
 export class Tape {
   constructor() {
@@ -136,6 +144,8 @@ export class Tape {
       items: g.items.slice(),
       mounts: g.mounts.slice(),
       droppings: g.droppings.slice(),
+      crates: g.crates,
+      turrets: g.turrets,
       objective: g.objective,
     });
     if (this.best && !this.best.clip && t > this.best.t + 1.3) this.best.clip = this.cut(this.best.from, t);
@@ -476,6 +486,8 @@ export class Show {
     for (const p of G.players) p.fly = G.drones.find((d) => d.on && d.by === p.real) || null;
     G.mounts = A.mounts;
     G.droppings = A.droppings;
+    G.crates = A.crates;
+    G.turrets = A.turrets;
     const r = (G.objective = { ...A.objective });
     if (r.by) r.by = this.of(r.by);
     if (r.defuser) r.defuser = this.of(r.defuser);

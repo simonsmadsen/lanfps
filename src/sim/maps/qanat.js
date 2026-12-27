@@ -211,7 +211,8 @@ export function build() {
       if (!K.solid[k]) continue;
       const tall = K.wallH[k] === 8;
       if (tall) for (const d of [0.1, 1.1]) K.box(x * CELL + d, 8, z * CELL + d, x * CELL + d + 0.8, 8.8, z * CELL + d + 0.8, 'brick', look);
-      else if ((x * 7 + z * 5) % 11 === 0) K.box(x * CELL + 0.2, K.wallH[k], z * CELL + 0.2, x * CELL + 1.8, K.wallH[k] + 1.1, z * CELL + 1.8, K.wallM[k], look);
+      else if ((x * 7 + z * 5) % 11 === 0)
+        K.box(x * CELL + 0.2, K.wallH[k], z * CELL + 0.2, x * CELL + 1.8, K.wallH[k] + 1.1, z * CELL + 1.8, K.wallM[k], look);
     }
 
   // ---- ways up and down

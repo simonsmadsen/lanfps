@@ -180,7 +180,7 @@ function up(a) {
 }
 function turn(d) {
   if (!me?.alive || hud.shopOpen) return;
-  const L = [1, 2, 3, 4, 5].filter((s) => g.has(me, s)),
+  const L = [1, 2, 3, 4, 5, 6].filter((s) => g.has(me, s)),
     i = L.indexOf(me.cur);
   g.select(me, L[(i + d + L.length) % L.length]);
 }
@@ -833,7 +833,22 @@ function happen(e, again = false) {
       if (live) wake();
       break;
     case 'take':
-      if (e.h === g.home) control(p);
+      if (e.h === g.home) {
+        control(p);
+        if (e.mind) hud.banner(`You control ${p.name}`, 'Their own team can be hurt now', 2.6, p.team);
+      } else if (e.mind && live && p === me) hud.banner(`${e.h.name} controls you`, 'Wait until it is over', 2.6, e.h.team);
+      break;
+    case 'freed':
+      if (!live) break;
+      if (e.h === g.home) {
+        control(p);
+        hud.banner('Back in your own body', '', 1.6, p.team);
+      } else if (e.q === me) {
+        look.yaw = me.yaw;
+        look.pitch = me.pitch;
+        fire = alt = false;
+        hud.banner('You are yourself again', '', 1.6, me.team);
+      }
       break;
     case 'spawn':
       bodyOf(p)?.clean();
@@ -892,6 +907,26 @@ function happen(e, again = false) {
       fx.burst(e);
       snd.play(`burst.${e.w.as || e.w.id}`, e);
       jolt(e, 0.022, 0.35);
+      break;
+    case 'clang':
+      fx.clang(e);
+      snd.play('clang', e);
+      break;
+    case 'turret':
+      fx.zapped(e);
+      snd.play('shot.turretshot', e);
+      break;
+    case 'build':
+      snd.play(`build.${e.id}`, e);
+      break;
+    case 'wreck':
+      fx.wreck(e);
+      snd.play(`wreck.${e.id}`, e);
+      break;
+    case 'lightning':
+      fx.lightning(e);
+      snd.play('lightning', e, { far: 200 });
+      jolt(e, 0.09, 0.25);
       break;
     case 'dry':
       if (own) snd.play('dry');
@@ -1335,8 +1370,9 @@ function tick(dt, draw = true) {
         cam.position.y += g.slip.y;
         cam.position.z += g.slip.z;
       }
-      const yaw = v === me && a ? look.yaw : v.yaw,
-        pit = v === me && a ? look.pitch : v.pitch;
+      const mine = v === me && a && !g.puppet?.(v),
+        yaw = mine ? look.yaw : v.yaw,
+        pit = mine ? look.pitch : v.pitch;
       const j = shake * opt.shake;
       cam.rotation.set(pit + v.punchP + (Math.random() - 0.5) * j, yaw + v.punchY + (Math.random() - 0.5) * j, a ? 0 : 0.5);
       if (v.zoom) fov = (W[G.held(v)?.id]?.zoom || [fov])[v.zoom - 1] ?? fov;
@@ -1366,7 +1402,13 @@ function tick(dt, draw = true) {
     hands.root.updateMatrixWorld(true);
   }
   look.dx = look.dy = 0;
-  fx.update(G, dt, me && (view || tv) ? cam.position : null, me && !window.game?.look3 ? view?.fly : null);
+  fx.update(
+    G,
+    dt,
+    me && (view || tv) ? cam.position : null,
+    me && !window.game?.look3 ? view?.fly : null,
+    !tv && me?.alive && view === me && !me.fly && !g.puppet?.(me) ? me : null,
+  );
   if (fx.hum) for (const d of G.drones) if (d.on) snd.play('drone.hum', d === view?.fly ? null : d, { far: 26, vol: 0.6 });
   fx.plan(me?.alive && view === me && !tv && g.phase !== 'freeze' && g.held(me)?.id === 'trap' ? g.trapSpot(me) : null, me?.team);
   if (fx.beat) snd.play('beep', g.objective, { rate: 1 + fx.beat * 0.3 });

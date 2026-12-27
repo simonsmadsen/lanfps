@@ -14,7 +14,7 @@ const el = (h, p) => {
   return n;
 };
 const esc = (s) => s.replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'));
-const HOW = { bomb: 'the bomb', fall: 'a fall', fire: 'Fire Grenade', burn: 'burning ground', poison: 'Gas Grenade', host: 'the host' };
+const HOW = { bomb: 'the bomb', fall: 'a fall', fire: 'Fire Grenade', burn: 'burning ground', poison: 'Gas Grenade', host: 'the host', lightning: 'lightning' };
 
 export class Hud {
   constructor(root) {
@@ -28,7 +28,10 @@ export class Hud {
     add('dark', '<div id="dark"><u></u></div>');
     add('tags', '<div id="tags"></div>');
     add('hit', '<div id="hit"></div>');
-    add('top', '<div id="top"><div class="pips"></div><div class="sc"></div><div id="clock"></div><div class="sc"></div><div class="pips"></div><div id="mount"></div></div>');
+    add(
+      'top',
+      '<div id="top"><div class="pips"></div><div class="sc"></div><div id="clock"></div><div class="sc"></div><div class="pips"></div><div id="mount"></div></div>',
+    );
     add('radar', '<canvas id="radar" width="416" height="416"></canvas>');
     add('place', '<div id="place" class="sh"></div>');
     add('money', '<div id="money" class="sh"></div>');
@@ -312,7 +315,13 @@ export class Hud {
         if (p.alive && (p !== v || v.fly) && p.team === this.me.team) {
           const o = v.fly || v,
             d = p === v ? 0 : Math.hypot(p.x - o.x, p.z - o.z);
-          put(p.x, p.y + p.h + 0.32, p.z, `${d < 26 ? `<b>${p === this.me ? 'You' : esc(p.name)}</b>` : ''}<u></u>`, `tag ${p.team}${p.bomb ? ' ch' : ''}${d > 26 ? ' far' : ''}`);
+          put(
+            p.x,
+            p.y + p.h + 0.32,
+            p.z,
+            `${d < 26 ? `<b>${p === this.me ? 'You' : esc(p.name)}</b>` : ''}<u></u>`,
+            `tag ${p.team}${p.bomb ? ' ch' : ''}${d > 26 ? ' far' : ''}`,
+          );
         }
     const r = g.objective,
       m = (x, y, z, t, c) => put(x, y, z, `<em>${t}</em><small>${Math.round(Math.hypot(x - v.x, z - v.z))} m</small>`, 'tag mark ' + c, true);
@@ -394,6 +403,7 @@ export class Hud {
     else if (w?.mag) am = !w.reload && w.mode !== 'bow' ? `${it.mag}` : w.mode === 'bow' ? `${it.mag + it.res}` : `${it.mag} <small>${it.res}</small>`;
     else if (w?.pack) am = `${v.nades.filter((k) => k === it.id).length}`;
     else if (w?.short) am = `<small>${w.short}</small>`;
+    else if (w?.mode === 'build') am = `${it.id === 'crate' ? v.crates : v.turrets}`;
     S(q.arm.children[1], 'am', am, 'innerHTML');
     const sl = [];
     if (v.prim) sl.push([1, icon(v.prim.id)]);
@@ -412,7 +422,12 @@ export class Hud {
             .join(''),
       ]);
     if (v.bomb) sl.push([5, W.bomb.name]);
-    if (v.kit) sl.push([0, GEAR.kit.name]);
+    if (v.crates || v.turrets)
+      sl.push([
+        6,
+        [v.crates && `${W.crate.name} ${v.crates}`, v.turrets && `${W.turret.name}${v.turrets > 1 ? ' ' + v.turrets : ''}`].filter(Boolean).join(', '),
+      ]);
+    if (v.fast || v.kit) sl.push([0, GEAR[v.fast ? 'fastkit' : 'kit'].name]);
     if (v.saddle) sl.push([0, GEAR.saddle.name]);
     if (v.barding) sl.push([0, GEAR.barding.name]);
     S(q.slots, 'sl', sl.map(([n, x]) => `<div class="${v.cur === n ? 'on' : ''}">${x}<kbd>${n || ''}</kbd></div>`).join(''), 'innerHTML');
@@ -471,14 +486,19 @@ export class Hud {
           `. ${K('buy')} opens the shop`;
     }
     S(q.tip, 'tp', tip, 'innerHTML');
-    const sp = v !== me || !!me.driver;
+    const sp = v !== me || !!me.driver || !!me.charm,
+      mind = v.charm ? Math.max(0, Math.ceil(v.charm.until - g.time)) : 0;
     S(q.spec, 'sx', sp ? 'sh' : 'hide', 'className');
     if (sp)
       S(
         q.spec,
         'sn',
         v === me
-          ? `You are ${esc(v.name)}<small>until this body dies or the round ends</small>`
+          ? v.charm
+            ? v.charm.h === g.home
+              ? `You control ${esc(v.name)}<small>${mind} seconds left</small>`
+              : `${esc(v.charm.h?.name || 'Someone')} controls you<small>${mind} seconds left</small>`
+            : `You are ${esc(v.name)}<small>until this body dies or the round ends</small>`
           : `${esc(v.name)}<small>${g.canTake(v) ? `Press ${K('use')} to take over. ` : ''}Click for the next teammate</small>`,
         'innerHTML',
       );
@@ -634,14 +654,19 @@ export class Hud {
   fillShop() {
     const g = this.g,
       p = this.me,
-      k = [p.money, p.nades.join(), p.prim?.id, p.side?.id, p.armor, p.helm, p.kit, p.saddle, p.barding, this.cat, this.info].join('|');
+      k = [p.money, p.nades.join(), p.prim?.id, p.side?.id, p.armor, p.helm, p.kit, p.fast, p.crates, p.turrets, p.saddle, p.barding, this.cat, this.info].join(
+        '|',
+      );
     if (this.cache.shop === k) return;
     this.cache.shop = k;
     const own = (id) =>
       p.prim?.id === id ||
       p.side?.id === id ||
       p.nades.includes(id) ||
-      (id === 'kit' && p.kit) ||
+      (id === 'kit' && (p.kit || p.fast)) ||
+      (id === 'fastkit' && p.fast) ||
+      (id === 'crate' && p.crates > 0) ||
+      (id === 'turret' && p.turrets > 0) ||
       ((id === 'saddle' || id === 'barding') && p[id]) ||
       (id === 'vest' && p.armor >= 100) ||
       (id === 'helm' && p.helm);
@@ -689,6 +714,9 @@ export class Hud {
         this.me.kit,
         this.me.saddle,
         this.me.barding,
+        this.me.fast,
+        this.me.crates,
+        this.me.turrets,
         this.cat,
         this.info,
       ].join('|');

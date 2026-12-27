@@ -1,9 +1,11 @@
 // Bot minds. A Brain drives one player through the same inputs a person has.
 // A Council makes the plan for a whole team each round.
-import { W, TRAP, MAYFLY, spreadOf } from './weapons.js';
+import { W, BUILD, TRAP, MAYFLY, spreadOf } from './weapons.js';
 const LOB = 20;
 import { sites, spawns, holds, routes, lobs, map, zoneName } from './map.js';
 
+// grenades that do no harm
+const SOFT = ['fog', 'slowfield', 'bigfart'];
 const TAU = Math.PI * 2,
   wrap = (a) => {
     a = (a + Math.PI) % TAU;
@@ -248,7 +250,7 @@ export class Council {
       let best = null,
         bd = 1e9;
       for (const p of this.bots) {
-        const d = dist(p, r) - (p.kit ? 12 : 0) + (p === this.defuser ? -6 : 0);
+        const d = dist(p, r) - (p.fast ? 20 : p.kit ? 12 : 0) + (p === this.defuser ? -6 : 0);
         if (d < bd) {
           bd = d;
           best = p;
@@ -261,7 +263,7 @@ export class Council {
         this.ready = !foes || left < 28 || L.every((p) => p.brain?.save || dist(p, r) < 27) || L.filter((p) => dist(p, r) < 27).length > foes;
       }
       for (const p of this.bots) {
-        const need = (dist(p, r) * 1.25) / 5.7 + (p.kit ? 5 : 10);
+        const need = (dist(p, r) * 1.25) / 5.7 + g.defuseTime(p);
         p.brain.save = need > left + 0.5 && !(r.defuser && r.defuser.use) ? true : left < 3.2 && !r.defuser?.use ? true : false;
       }
       this.calm = !foes;
@@ -343,6 +345,10 @@ export class Brain {
       guard: null,
       mind: 0,
       runs: g.rand() < 0.75,
+      block: null,
+      blockT: 0,
+      prey: null,
+      preyT: 0,
       loot: null,
       lootT: 0,
       rig: null,
@@ -391,7 +397,7 @@ export class Brain {
       this.hide = null;
       return;
     }
-    if (!by || by.team === this.p.team) return;
+    if (!by || by.army === this.p.army) return;
     if (!this.target) {
       this.heard = { x: by.x, y: by.y, z: by.z, t: now, d: 1, kind: 'hit' };
       if (!this.hide && !this.p.use && dist(by, this.p) > 7 && this.wit(0.7)) this.takeCover([by], 'hit');
@@ -463,7 +469,7 @@ export class Brain {
         );
       } else if (p.money >= 3100 && r() < 0.6 && avg > 2900) buy(pick(r, ['longbow', 'smg', atk ? 'plasma' : 'carbine', 'carbine']));
       else if (p.money >= 2000 && ((avg < 3000 && g.streak[p.squad] < 2) || r() < 0.4))
-        buy(pick(r, ['shortbow', 'shortbow', 'boomerang', 'shortbow', 'swarm', 'sonic', 'sonic', 'shotgun', 'hammer']));
+        buy(pick(r, ['shortbow', 'shortbow', 'boomerang', 'shortbow', 'swarm', 'sonic', 'lasse', 'lasse', 'shotgun', 'hammer']));
       else if (g.score[0] + g.score[1] === 11 || Math.max(...g.score) === 12) buy(pick(r, ['smg', 'shortbow', 'boomerang']));
       else if (p.money < 2000 && r() < 0.4) buy(pick(r, ['dual', 'bolter', 'dart']));
     }
@@ -473,8 +479,10 @@ export class Brain {
       if (p.money >= 1000) buy('helm');
       buy('vest');
     }
+    if (!atk && p.money >= 9000 && r() < 0.25) buy('fastkit');
     if (!atk && p.money >= 400 && r() < 0.8) buy('kit');
-    if (p.prim && !W[p.prim.id].zoom && W[p.prim.id].mode !== 'melee' && p.side?.id === 'pistol' && p.money >= 1300 && r() < (atk ? 0.2 : 0.06)) buy('umbrella');
+    if (p.prim && !W[p.prim.id].zoom && W[p.prim.id].mode !== 'melee' && p.side?.id === 'pistol' && p.money >= 1300 && r() < (atk ? 0.2 : 0.06))
+      buy('umbrella');
     if (p.prim && p.money > 900 && r() < (atk ? 0.15 : 0.35)) buy('trap');
     if (p.prim && p.money > 1700 && r() < 0.14) buy('mayfly');
     if (p.prim)
@@ -485,7 +493,7 @@ export class Brain {
           ['fire', 'bouncer'],
           ['slowfield', 'poison'],
           ['vortex', 'fire'],
-          ['bouncer', 'slowfield'],
+          ['bouncer', 'bigfart'],
         ][Math.floor(r() * 4)],
         'blind',
       ])
@@ -503,7 +511,7 @@ export class Brain {
     let best = null,
       bs = -1e9;
     for (const q of g.players) {
-      if (!q.alive || q.team === p.team) continue;
+      if (!q.alive || q.army === p.army) continue;
       const dx = q.x - p.x,
         dz = q.z - p.z,
         d = Math.hypot(dx, dz),
@@ -511,7 +519,7 @@ export class Brain {
       if (ang > (q === this.target ? 1.9 : 1.0) && d > 2.5) continue;
       const part = g.sees(p, q);
       if (!part) continue;
-      const s = (q === this.target ? 14 : 0) - d - ang * 12 + (q.use ? 10 : 0);
+      const s = (q === this.target ? 14 : 0) - d - ang * 12 + (q.use ? 10 : 0) - (g.shieldStops(q, [dx, 0, dz]) ? 25 : 0);
       if (s > bs) {
         bs = s;
         best = q;
@@ -543,8 +551,8 @@ export class Brain {
       this.visible = true;
       this.lost = { q: best, x: best.x, y: best.y, z: best.z, vx: best.vx, vz: best.vz, t: now };
       if (now > this.seenAt - 0.1) this.council.spot(best, p);
-    } else if (this.target && (!this.target.alive || now - this.lost.t > 0.5)) this.target = null;
-    if (this.lost && !this.lost.q.alive) this.lost = null;
+    } else if (this.target && (!this.target.alive || this.target.army === p.army || now - this.lost.t > 0.5)) this.target = null;
+    if (this.lost && (!this.lost.q.alive || this.lost.q.army === p.army)) this.lost = null;
   }
 
   aim(yaw, pitch, dt, speed) {
@@ -704,7 +712,9 @@ export class Brain {
       /* a drone first */
     } else if (this.hide && !p.use) this.cover(c, dt, see);
     else if (see) this.fight(c, dt);
-    else {
+    else if (!p.use && this.tearDown(c, dt)) {
+      /* busy with something somebody built */
+    } else {
       this.travel(c, dt);
       if (!p.use) {
         this.tidy(c);
@@ -719,6 +729,50 @@ export class Brain {
     }
     c.yaw = this.aimYaw;
     c.pitch = this.aimPitch;
+  }
+  // a crate in the way is cut to pieces, and a turret in sight is shot
+  tearDown(c, dt) {
+    const g = this.g,
+      p = this.p,
+      now = g.time;
+    if (!g.crates.length && !g.turrets.length) return false;
+    if (this.block && (this.block.gone || now > this.blockT)) this.block = null;
+    if (!this.block && this.stuck > 0) {
+      this.block = g.crates.find((b) => Math.max(b.x0 - p.x, p.x - b.x1, b.z0 - p.z, p.z - b.z1) < 1 && b.y0 < p.y + 1.5 && b.y1 > p.y + 0.3) || null;
+      this.blockT = now + 4;
+    }
+    if (this.block) {
+      const b = this.block;
+      g.select(p, 3);
+      this.face((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2, dt, 1);
+      c.fire = p.cur === 3;
+      c.f = 0.4;
+      return true;
+    }
+    if (now > this.preyT) {
+      this.preyT = now + 0.25;
+      this.prey =
+        g.turrets.find((b) => b.side !== p.army && Math.hypot(b.x - p.x, b.z - p.z) < 26 && g.world.clear(p.x, g.eye(p), p.z, b.x, b.y1 + 0.1, b.z)) || null;
+    }
+    const b = this.prey;
+    if (!b || b.gone) return false;
+    let it = g.held(p),
+      w = it && W[it.id];
+    if (!w || p.cur > 2 || w.mode === 'melee') {
+      const s = p.prim && W[p.prim.id].mode !== 'melee' ? 1 : p.side ? 2 : 0;
+      if (!s) return false;
+      g.select(p, s);
+      return true;
+    }
+    if (!it.mag && !it.res) return false;
+    const y = b.y0 + BUILD.turret.h * 0.6,
+      d = Math.hypot(b.x - p.x, b.z - p.z) || 1;
+    this.face(b.x, y, b.z, dt, 1);
+    const off = Math.hypot(wrap(Math.atan2(p.x - b.x, p.z - b.z) - this.aimYaw), Math.atan2(y - g.eye(p), d) - this.aimPitch);
+    if (w.mode === 'bow') c.fire = !(p.draw > 0.95 && off < 0.3 / d);
+    else c.fire = off < 0.35 / d && (w.mode === 'auto' || !p.wasFire);
+    c.s = Math.sin(now * 2 + this.salt) > 0 ? 0.8 : -0.8;
+    return true;
   }
   // a slow sphere is best sent where someone just hid
   smother(c, dt) {
@@ -745,7 +799,7 @@ export class Brain {
       p = this.p;
     if (p.use) return;
     for (const s of g.shots) {
-      if (!(s.w.orb || s.w.wave) || s.dead || s.by.team === p.team || g.time - s.t < this.sk.react * 1.3) continue;
+      if (!(s.w.orb || s.w.wave) || s.dead || s.side === p.army || g.time - s.t < this.sk.react * 1.3) continue;
       const v = Math.hypot(s.vx, s.vz) || 1,
         nx = s.vx / v,
         nz = s.vz / v,
@@ -793,7 +847,16 @@ export class Brain {
     // walk in behind the umbrella while someone is waiting ahead
     if (p.prim && p.side && W[p.side.id].mode === 'shield') {
       const news = Math.max(this.lost?.t ?? -9, this.heard?.t ?? -9),
-        up = p.team === 'atk' && this.council.go && !this.hide && !this.throwing && !p.reloadEnd && g.time - news < 3 && p.side.mag > 150 && g.time > this.brollyT && p.prim.mag > 0;
+        up =
+          p.team === 'atk' &&
+          this.council.go &&
+          !this.hide &&
+          !this.throwing &&
+          !p.reloadEnd &&
+          g.time - news < 3 &&
+          p.side.mag > 150 &&
+          g.time > this.brollyT &&
+          p.prim.mag > 0;
       if (up && p.cur < 3) {
         if (p.cur !== 2) g.select(p, 2);
         return;
@@ -1145,6 +1208,13 @@ export class Brain {
       if (w.sweep && d > 3.5) c.s = this.strafe * 0.55;
       return;
     }
+    // no use shooting at a shield: walk round it
+    if (g.shieldStops(q, [q.x - p.x, 0, q.z - p.z])) {
+      c.fire = false;
+      c.s = this.salt > 5 ? 1 : -1;
+      c.f = d > 4 ? 0.7 : 0.2;
+      return;
+    }
     this.mood(d, w, w.mode !== 'bow' && (p.reloadEnd || empty));
     if (this.hide) return;
     // side to side, never the same way for long, and never into a wall
@@ -1295,7 +1365,7 @@ export class Brain {
         } else if (C.defuser === p) {
           const safe = C.calm || !alert || now - (this.lost?.t ?? -9) > 1.3,
             left = r.end - now,
-            must = left < (p.kit ? 5 : 10) + 1.6;
+            must = left < g.defuseTime(p) + 1.6;
           goal = r;
           near = 1.4;
           if (dist(p, r) < 1.9 && g.canDefuse(p) && (safe || must || p.use)) use = true;
@@ -1370,7 +1440,7 @@ export class Brain {
         let bd = 11;
         for (const o of g.items) {
           const d = dist(o, p);
-          if (W[o.it.id]?.slot === 1 && d < bd && Math.abs(o.y - p.y) < 2) {
+          if (W[o.it.id]?.slot === 1 && !W[o.it.id].people && d < bd && Math.abs(o.y - p.y) < 2) {
             bd = d;
             this.loot = o;
           }
@@ -1514,7 +1584,12 @@ export class Brain {
         n = g.nav.near(p.x + Math.sin(a) * f, p.y, p.z + Math.cos(a) * f);
       if (!n || Math.abs(n.y - p.y) > 1.5) continue;
       const y = n.y + 0.45 + g.rand() * 0.6;
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
         const h = w.ray(n.x, y, n.z, dx, 0, dz, 1.4);
         if (!h || (h.nx !== -dx && h.nz !== -dz)) continue;
         const t = h.t,
@@ -1658,7 +1733,9 @@ export class Brain {
       dz = o.z + o.vz * fly - p.z,
       off = this.aim(
         Math.atan2(-dx, -dz) + Math.sin(this.w * 3.7 + this.salt) * wob - p.punchY * this.sk.comp,
-        Math.atan2(o.y + 0.09 + o.vy * fly + 0.5 * (w.grav || 0) * fly * fly - e, d) + Math.sin(this.w * 4.9 + this.salt * 2) * wob * 0.7 - p.punchP * this.sk.comp,
+        Math.atan2(o.y + 0.09 + o.vy * fly + 0.5 * (w.grav || 0) * fly * fly - e, d) +
+          Math.sin(this.w * 4.9 + this.salt * 2) * wob * 0.7 -
+          p.punchP * this.sk.comp,
         dt,
         1,
       );
@@ -1726,7 +1803,14 @@ export class Brain {
       if (!S.P || (S.at >= S.P.length - 1 && now > S.again)) {
         // there, and nobody home: on to the next one anybody has seen
         const L = this.council.recent(9);
-        if (S.P && L.length) Object.assign(S, pick(g.rand, L.map(({ x, y, z }) => ({ x, y, z }))));
+        if (S.P && L.length)
+          Object.assign(
+            S,
+            pick(
+              g.rand,
+              L.map(({ x, y, z }) => ({ x, y, z })),
+            ),
+          );
         const from = g.nav.near(d.x, Math.max(0, d.y - 1.5), d.z);
         S.P = (from && g.nav.path(from, S)) || [];
         S.at = 0;
@@ -1764,9 +1848,9 @@ export class Brain {
     const pots = p.nades.filter((k) => W[k].mode === 'grenade');
     if (!pots.length || now < this.potT || this.throwing || p.use) return false;
     this.potT = now + 1;
-    const L0 = flush && pots.some((k) => k !== 'fog' && k !== 'slowfield') ? pots.filter((k) => k !== 'fog' && k !== 'slowfield') : pots,
+    const L0 = flush && pots.some((k) => !SOFT.includes(k)) ? pots.filter((k) => !SOFT.includes(k)) : pots,
       id = pick(g.rand, L0),
-      min = id === 'fog' || id === 'slowfield' ? 5 : id === 'vortex' ? 9 : 8;
+      min = SOFT.includes(id) ? 5 : id === 'vortex' ? 9 : 8;
     const inReach = pts.filter((t) => {
       const d = Math.hypot(t[0] - p.x, t[1] - p.z);
       return d > min && d < 25;
