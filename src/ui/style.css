@@ -213,6 +213,26 @@ canvas#view {
   color: #ff4a30;
   border-color: #ff4a30;
 }
+#mount {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 5px;
+  padding: 2px 10px;
+  background: var(--pane);
+  font: 500 14px/20px var(--text);
+  white-space: nowrap;
+}
+#mount.free b {
+  color: #7fe08a;
+}
+#mount.used b {
+  color: #ffc14d;
+}
+#mount.lost b {
+  color: #ff5b45;
+}
 .pips {
   display: flex;
   gap: 3px;

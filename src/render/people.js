@@ -97,6 +97,12 @@ export class Body {
       l.scale.set(0.15, hip, 0.17);
       l.position.set(i ? 0.11 : -0.11, hip / 2, s * hip * 0.3 + lean * 0.3);
       l.rotation.x = -s * 0.6;
+      // astride: a leg down each side of the mount
+      if (p.mount) {
+        l.scale.set(0.15, 0.72, 0.17);
+        l.position.set(i ? 0.31 : -0.31, hip - 0.3, -0.06);
+        l.rotation.x = 0.2;
+      }
     });
 
     // what they hold

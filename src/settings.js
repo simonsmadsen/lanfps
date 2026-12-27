@@ -67,7 +67,7 @@ export const ACTIONS = [
       ['fire', 'Shoot, or draw the bow', 'Mouse0', ''],
       ['alt', 'Scope, heavy blow, short throw', 'Mouse2', ''],
       ['reload', 'Reload, or lower the bow', 'KeyR', ''],
-      ['use', 'Plant, defuse, take a weapon', 'KeyE', 'KeyF'],
+      ['use', 'Plant, defuse, take a weapon, ride', 'KeyE', 'KeyF'],
       ['drop', 'Drop what you hold', 'KeyG', ''],
       ['last', 'Last weapon', 'KeyQ', ''],
       ['next', 'Next weapon', 'WheelDown', ''],

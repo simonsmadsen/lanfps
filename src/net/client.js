@@ -300,6 +300,13 @@ export class Mirror extends Game {
         { x, y, z, yaw },
       ),
     );
+    this.droppings = (r.dp || []).map(([x, y, z]) => ({ x, y, z }));
+    this.mountSpots = {};
+    ['atk', 'def'].forEach((t, i) => {
+      const s = r.ms?.[i];
+      if (s) this.mountSpots[t] = { x: s[0], y: s[1], z: s[2] };
+    });
+    this.mounts = (r.mt || []).map(([team, x, y, z, yaw]) => ({ team, x, y, z, yaw }));
     this.clouds = r.cl.map(([n, kind, x, y, z, rad, t0, t1, by]) => same('c' + n, () => ({ kind, x, y, z, r: rad, t0, t1, by: id(by) || this.nobody })));
     this.traps = r.tr.map(([n, x, y, z, nx, nz, len, at, team, by]) => same('t' + n, () => ({ x, y, z, nx, nz, len, at, team, by: id(by) || this.nobody })));
     if (this.things.size > 200)
@@ -369,6 +376,7 @@ export class Mirror extends Game {
     }
   }
   settle(p) {
+    p.h = Math.min(p.h, 1.8); // no longer riding
     const s = this.snaps[this.snaps.length - 1]?.f.get(p.id);
     if (s && p !== this.me) {
       p.x = s[1];
