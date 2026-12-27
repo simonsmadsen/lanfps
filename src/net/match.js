@@ -4,7 +4,7 @@ import { Nav } from '../sim/nav.js';
 import { Game, RULES, NAMES } from '../sim/game.js';
 import { SKILL } from '../sim/bots.js';
 import { spawns, useMap, buildMap } from '../sim/map.js';
-import { slow, quick, own, shot, nade, packEvent, unbits } from './wire.js';
+import { slow, quick, own, shot, nade, drone, packEvent, unbits } from './wire.js';
 import { hostDo } from './hostdo.js';
 let post = () => {};
 const TICK = 1 / 64,
@@ -216,6 +216,7 @@ export const room = {
         Math.round((o.yaw || 0) * 100) / 100,
       ]),
       cl: g.clouds.map((c) => [id(c), c.kind, c.x, c.y, c.z, c.r, c.t0, c.t1, c.by.id]),
+      tr: g.traps.map((o) => [id(o), o.x, o.y, o.z, o.nx, o.nz, o.len, o.at, o.team, o.by.id]),
       sp: ['atk', 'def'].map((t) =>
         g.councils[t].recent(1.5).map((s) => [s.q.id, Math.round(s.x * 10) / 10, Math.round(s.z * 10) / 10, Math.round(s.t * 10) / 10]),
       ),
@@ -257,7 +258,7 @@ export const room = {
       }
     }
     for (const id of this.gone) L.p.delete(id);
-    const base = { t: Math.round(now * 1e4) / 1e4, f: g.players.filter((p) => p.alive).map(quick), s: g.shots.map(shot), c: g.thrown.map(nade) },
+    const base = { t: Math.round(now * 1e4) / 1e4, f: g.players.filter((p) => p.alive).map(quick), s: g.shots.map(shot), c: g.thrown.map(nade), d: g.drones.map(drone) },
       tail = {};
     if (np) tail.p = P;
     if (nw) tail.w = w;

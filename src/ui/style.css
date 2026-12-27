@@ -441,6 +441,62 @@ canvas#view {
   margin: 0;
   font: 500 26px var(--title);
 }
+/* the picture from a drone: corners round it, and its power below */
+#air > i {
+  position: absolute;
+  width: 5vh;
+  height: 5vh;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+}
+#air > i:nth-child(1) {
+  left: 24vw;
+  top: 20vh;
+  border-width: 2px 0 0 2px;
+}
+#air > i:nth-child(2) {
+  right: 24vw;
+  top: 20vh;
+  border-width: 2px 2px 0 0;
+}
+#air > i:nth-child(3) {
+  left: 24vw;
+  bottom: 24vh;
+  border-width: 0 0 2px 2px;
+}
+#air > i:nth-child(4) {
+  right: 24vw;
+  bottom: 24vh;
+  border-width: 0 2px 2px 0;
+}
+#air > div {
+  position: absolute;
+  left: 50%;
+  bottom: 24vh;
+  width: 240px;
+  margin-left: -120px;
+  text-align: center;
+}
+#air p {
+  margin: 0 0 7px;
+  font: 500 17px var(--text);
+}
+#air .bar {
+  height: 5px;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 3px;
+  overflow: hidden;
+}
+#air .bar u {
+  display: block;
+  height: 100%;
+  background: #7fe8d6;
+}
+#air.low p {
+  color: #ff8a70;
+}
+#air.low .bar u {
+  background: #ff4a30;
+}
 #tip {
   position: absolute;
   left: 0;

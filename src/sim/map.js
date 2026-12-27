@@ -1,8 +1,9 @@
 // Which map is being played. Everything here changes when useMap is called; importers always see the current one.
 import { GW, GH, CELL, zonesOf } from './kit.js';
 import * as arena from './maps/arena.js';
+import * as qanat from './maps/qanat.js';
 export { GW, GH, CELL };
-export const MAPS = { arena };
+export const MAPS = { arena, qanat };
 export let map, zones, facing, sites, spawns, buyZones, sunDir, holds, routes, lobs, bridges, buildMap;
 export function useMap(id) {
   map = MAPS[id] || arena;
