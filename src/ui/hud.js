@@ -1,5 +1,5 @@
 // Everything drawn over the world: status, shop, scoreboard, messages.
-import { W, GEAR, SHOP, GRENADES, costOf, spreadOf } from '../sim/weapons.js';
+import { W, GEAR, SHOP, GRENADES, MAYFLY, costOf, offer, spreadOf } from '../sim/weapons.js';
 import { RULES } from '../sim/game.js';
 import { sites, bridges, map, GW, GH } from '../sim/map.js';
 import { icon } from '../render/icons.js';
@@ -42,6 +42,7 @@ export class Hud {
     add('say', '<div id="say" class="sh"></div>');
     add('banner', '<div id="banner" class="sh"><h1></h1><p></p></div>');
     add('work', '<div id="work" class="sh hide"></div>');
+    add('air', '<div id="air" class="sh hide"><i></i><i></i><i></i><i></i><div><p></p><div class="bar"><u></u></div></div></div>');
     add('tip', '<div id="tip" class="sh"></div>');
     add('fps', '<div id="fps" class="sh hide"></div>');
     add('spec', '<div id="spec" class="sh hide"></div>');
@@ -149,8 +150,10 @@ export class Hud {
     this.map = c;
     this.ms = s;
   }
-  radar(v) {
-    const g = this.g,
+  // v: who you look at. From inside a drone, the drone is the middle
+  radar(who) {
+    const v = who.fly || who,
+      g = this.g,
       c = this.q.radar,
       x = c.getContext('2d'),
       n = 416,
@@ -209,6 +212,13 @@ export class Hud {
       if (!p.alive || p === v) continue;
       if (p.team === team)
         put(p.x, p.z, () => {
+          if (p === who) {
+            x.strokeStyle = '#fff';
+            x.lineWidth = 0.6;
+            x.beginPath();
+            x.arc(0, 0, 3.6, 0, 7);
+            x.stroke();
+          }
           if (deep(p.y)) x.globalAlpha = 0.4;
           x.rotate(-p.yaw);
           x.fillStyle = p.bomb ? '#ffd27a' : col;
@@ -299,9 +309,10 @@ export class Hud {
     };
     if (opt.tags && !v.zoom)
       for (const p of g.players)
-        if (p.alive && p !== v && p.team === this.me.team) {
-          const d = Math.hypot(p.x - v.x, p.z - v.z);
-          put(p.x, p.y + p.h + 0.32, p.z, `${d < 26 ? `<b>${esc(p.name)}</b>` : ''}<u></u>`, `tag ${p.team}${p.bomb ? ' ch' : ''}${d > 26 ? ' far' : ''}`);
+        if (p.alive && (p !== v || v.fly) && p.team === this.me.team) {
+          const o = v.fly || v,
+            d = p === v ? 0 : Math.hypot(p.x - o.x, p.z - o.z);
+          put(p.x, p.y + p.h + 0.32, p.z, `${d < 26 ? `<b>${p === this.me ? 'You' : esc(p.name)}</b>` : ''}<u></u>`, `tag ${p.team}${p.bomb ? ' ch' : ''}${d > 26 ? ' far' : ''}`);
         }
     const r = g.objective,
       m = (x, y, z, t, c) => put(x, y, z, `<em>${t}</em><small>${Math.round(Math.hypot(x - v.x, z - v.z))} m</small>`, 'tag mark ' + c, true);
@@ -360,7 +371,7 @@ export class Hud {
     );
     S(ck, 'cc', planted ? 'sign' : g.phase === 'live' && s <= 10 ? 'red' : '', 'className');
     this.radar(v);
-    S(q.place, 'pl', g.place(v));
+    S(q.place, 'pl', g.place(v.fly || v));
     S(q.money, 'g', `$${(me.driver || me).money.toLocaleString('en')}`);
     const [h, a] = q.life.children;
     S(h.children[0], 'hp', Math.max(0, v.hp));
@@ -375,21 +386,22 @@ export class Hud {
     if (opt.showFps) S(q.fps, 'fpt', this.fps ? this.fps + ' frames a second' : '');
     S(q.arm.children[0], 'wn', w ? w.name : '');
     let am = '';
-    if (w?.mag) am = !w.reload && w.mode !== 'bow' ? `${it.mag}` : w.mode === 'bow' ? `${it.mag + it.res}` : `${it.mag} <small>${it.res}</small>`;
-    else if (w?.mode === 'grenade') am = `<small>${w.short}</small>`;
+    if (w?.mode === 'shield') am = `${Math.ceil((it.mag / w.mag) * 100)}%`;
+    else if (w?.mag) am = !w.reload && w.mode !== 'bow' ? `${it.mag}` : w.mode === 'bow' ? `${it.mag + it.res}` : `${it.mag} <small>${it.res}</small>`;
+    else if (w?.pack) am = `${v.nades.filter((k) => k === it.id).length}`;
+    else if (w?.short) am = `<small>${w.short}</small>`;
     S(q.arm.children[1], 'am', am, 'innerHTML');
     const sl = [];
     if (v.prim) sl.push([1, icon(v.prim.id)]);
     if (v.side) sl.push([2, icon(v.side.id)]);
-    sl.push([3, icon(g.held({ ...v, team: v.team, cur: 3 }).id)]);
+    sl.push([3, icon(g.held({ ...v, team: v.team, cur: 3, fly: null }).id)]);
     if (v.nades.length)
       sl.push([
         4,
-        'Grenades' +
+        (v.nades.every((k) => k === 'trap') ? 'Traps' : v.nades.every((k) => k === 'mayfly') ? W.mayfly.name : 'Grenades') +
           GRENADES.filter((k) => v.nades.includes(k))
             .map((k) =>
-              v.nades
-                .filter((x) => x === k)
+              (k === 'trap' ? [k] : v.nades.filter((x) => x === k))
                 .map(() => `<em style="background:#${W[k].color.toString(16).padStart(6, '0')}"></em>`)
                 .join(''),
             )
@@ -401,7 +413,7 @@ export class Hud {
     // crosshair
     const scoped = v.zoom > 0;
     S(q.scope, 'sc', scoped ? '' : 'hide', 'className');
-    const show = v.alive && !scoped && w?.id !== 'sniper' && !v.use;
+    const show = v.alive && !scoped && !w?.scoped && !v.use;
     S(q.cross.style, 'cx', show ? '' : 'none', 'display');
     if (show && w) {
       const open = opt.chDyn ? ((Math.tan(spreadOf(w, v)) / Math.tan((fov * Math.PI) / 360)) * innerHeight) / 2 : 0,
@@ -427,11 +439,22 @@ export class Hud {
       S(q.work, 'wv', `<p>${u.kind === 'defuse' ? 'Defusing the bomb' : 'Planting the bomb'}</p><div class="bar"><u></u></div>`, 'innerHTML');
       q.work.querySelector('u').style.width = k * 100 + '%';
     }
+    // flying a drone: how much power is left
+    const air = v.alive ? v.fly : null,
+      power = air ? Math.max(0, (air.end - t) / MAYFLY.life) : 0;
+    S(q.air, 'ac', air ? 'sh' + (power < 0.25 ? ' low' : '') : 'hide', 'className');
+    if (air) {
+      S(q.air.querySelector('p'), 'at', `${Math.ceil(power * MAYFLY.life)} seconds of power`);
+      S(q.air.querySelector('u').style, 'aw2', (power * 100).toFixed(1) + '%', 'width');
+    }
     let tip = '';
     if (v === me && me.alive && !u) {
-      if (g.canPlant(me)) tip = 'Hold ' + K('use') + ' to plant the bomb';
+      if (me.fly) tip = g.time - me.fly.t0 < 5 ? `${K('fire')} blows it up. ${K('alt')} lets go of it` : '';
+      else if (g.canPlant(me)) tip = 'Hold ' + K('use') + ' to plant the bomb';
       else if (g.canDefuse(me)) tip = 'Hold ' + K('use') + ' to defuse the bomb';
       else if (g.phase === 'freeze' && !this.shopOpen) tip = K('buy') + ' opens the shop';
+      else if (it?.id === 'trap') tip = g.trapSpot(me) ? K('fire') + ' puts it on the wall' : 'Go close to a wall and look at it';
+      else if (it?.id === 'mayfly') tip = g.launchSpot(me) ? K('fire') + ' sends it off. Your body stays here' : 'There is no room for it here';
       else if (g.phase === 'warmup' && g.net?.room && !this.shopOpen)
         tip =
           (g.net.room.host ? `${K('term')} opens the host menu, where you start the match` : `Waiting for ${esc(g.net.room.hostName)} to start`) +
@@ -452,7 +475,7 @@ export class Hud {
     for (const d of this.dirs) {
       d.t -= dt;
       const a = Math.atan2(-(d.x - v.x), -(d.z - v.z));
-      d.n.style.transform = `rotate(${v.yaw - a}rad)`;
+      d.n.style.transform = `rotate(${(v.fly || v).yaw - a}rad)`;
       d.n.style.opacity = Math.max(0, d.t);
       if (d.t <= 0) d.n.remove();
     }
@@ -605,7 +628,8 @@ export class Hud {
       (c, a) =>
         `<div class="${this.cat === a ? 'open' : ''}"><h3><kbd>${a + 1}</kbd>${c.title}</h3>${c.items
           .map((id) => {
-            const x = W[id] || GEAR[id];
+            const as = offer(id, p),
+              x = W[as] || GEAR[as];
             if (x.team && x.team !== p.team) return '';
             const n =
               c.items
@@ -614,17 +638,18 @@ export class Hud {
                   return !y.team || y.team === p.team;
                 })
                 .indexOf(id) + 1;
-            return `<button class="it ${g.whyNot(p, id) ? 'no' : ''} ${own(id) ? 'have' : ''}" data-id="${id}"><kbd>${n}</kbd>${icon(id)}<span class="nm">${x.name}<small>$${costOf(id, p)}</small></span></button>`;
+            return `<button class="it ${g.whyNot(p, id) ? 'no' : ''} ${own(offer(id, p)) || (p.prim && p.prim.id === x.twin) || as !== id ? 'have' : ''}" data-id="${id}"><kbd>${n}</kbd>${icon(as)}<span class="nm">${x.name}<small>$${costOf(id, p)}</small></span></button>`;
           })
           .join('')}</div>`,
     ).join('')}<aside>${this.detail(i)}</aside></div>`;
   }
   detail(i) {
-    const d = i && (W[i] || GEAR[i]),
-      why = i && this.g.whyNot(this.me, i);
+    const why = i && this.g.whyNot(this.me, i);
+    i = i && offer(i, this.me);
+    const d = i && (W[i] || GEAR[i]);
     if (!d) return `<p>Press a number for the group, then a number for the item. Or click.</p><p>${K('buy')} closes the shop.</p>`;
     const bar = (t, v) => `<div class="br"><span>${t}</span><i><u style="width:${Math.round(Math.max(0.03, Math.min(1, v)) * 100)}%"></u></i></div>`;
-    return `${icon(i)}<h4>${d.name}</h4><p>${d.about}</p>${d.dmg ? bar('Damage', (d.dmg * (d.pellets || 1)) / 170) + bar('Through a vest', d.pen) + bar('Speed', Math.min(1, 0.11 / (d.rate + (d.draw || 0) + (d.mag === 1 ? d.reload || 0 : 0)) + 0.04)) + bar('Movement', (d.move - 4.4) / 2) : ''}${why ? `<p class="atk">${why}</p>` : ''}`;
+    return `${icon(i)}<h4>${d.name}</h4><p>${d.about}</p>${d.mode === 'shield' ? bar('Strength', d.mag / 500) + bar('Movement', (d.move - 4.4) / 2) : d.dmg ? bar('Damage', (d.dmg * (d.pellets || 1)) / 170) + bar('Through a vest', d.pen) + bar('Speed', Math.min(1, 0.11 / ((d.pair ? d.rate / 2 : d.rate) + (d.draw || 0) + (d.mag === 1 ? d.reload || 0 : 0)) + 0.04)) + bar('Movement', (d.move - 4.4) / 2) : ''}${why ? `<p class="atk">${why}</p>` : ''}`;
   }
   about(id) {
     if (this.info !== id) {

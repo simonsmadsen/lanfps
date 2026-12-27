@@ -1,7 +1,7 @@
 // The browser's side of a match on someone's server.
 // You move at once and the server confirms it; everyone else is shown a moment ago, so they glide between two known places.
 import { Game } from '../sim/game.js';
-import { W, THICK } from '../sim/weapons.js';
+import { W, THICK, MAYFLY } from '../sim/weapons.js';
 import { facing } from '../sim/map.js';
 import { patch, setOwn, openEvent, bits } from './wire.js';
 import { Hosting, Guest } from './hosting.js';
@@ -301,7 +301,9 @@ export class Mirror extends Game {
       ),
     );
     this.clouds = r.cl.map(([n, kind, x, y, z, rad, t0, t1, by]) => same('c' + n, () => ({ kind, x, y, z, r: rad, t0, t1, by: id(by) || this.nobody })));
-    if (this.things.size > 200) for (const [k, o] of this.things) if (!this.items.includes(o) && !this.clouds.includes(o)) this.things.delete(k);
+    this.traps = r.tr.map(([n, x, y, z, nx, nz, len, at, team, by]) => same('t' + n, () => ({ x, y, z, nx, nz, len, at, team, by: id(by) || this.nobody })));
+    if (this.things.size > 200)
+      for (const [k, o] of this.things) if (!this.items.includes(o) && !this.clouds.includes(o) && !this.traps.includes(o)) this.things.delete(k);
     r.sp.forEach((L, i) => {
       const s = this.councils[i ? 'def' : 'atk'].spots;
       s.clear();
@@ -318,6 +320,16 @@ export class Mirror extends Game {
     this.thrown = m.c.map(([fid, id, p, x, y, z, vx, vy, vz, fuse]) =>
       Object.assign(cans.get(fid) || { fid, id, by: by(p) }, { bx: x, by0: y, bz: z, x, y, z, vx, vy, vz, bt: m.t, fuse }),
     );
+    const air = new Map(this.drones.map((d) => [d.id, d]));
+    for (const p of this.players) p.fly = null;
+    this.drones = m.d.map(([id, p, on, x, y, z, vx, vy, vz, yaw, pitch, t0, end, duck]) => {
+      const was = air.get(id),
+        d = was || { id, by: by(p), team: by(p).team, t0, r: MAYFLY.size, h: MAYFLY.tall, size: MAYFLY.fat, yaw, pitch };
+      // sx, sy, sz: where it was on screen; ty, tp: where its camera turns to
+      Object.assign(d, { sx: was ? d.x : x, sy: was ? d.y : y, sz: was ? d.z : z }, { bx: x, by0: y, bz: z, x, y, z, vx, vy, vz, ty: yaw, tp: pitch, bt: m.t, on: !!on, end, duck: !!duck });
+      if (on) d.by.fly = d;
+      return d;
+    });
   }
   // the server has played your keys up to number ack: start from there and play the rest again
   confirm(p, ack, state, fresh) {
@@ -327,12 +339,13 @@ export class Mirror extends Game {
       land = p.landed,
       up = p.stepped,
       yaw = p.yaw,
-      pitch = p.pitch;
+      pitch = p.pitch,
+      d = p.fly;
     if (fresh) this.wait = [];
     setOwn(p, state);
     this.wait = this.wait.filter((c) => c.n > ack);
     this.hush = true;
-    for (const c of this.wait) this.walk(p, c, c.dt);
+    for (const c of this.wait) this.carry(p, c, c.dt);
     this.hush = false;
     p.landed = land;
     p.stepped = up;
@@ -340,11 +353,14 @@ export class Mirror extends Game {
       p.yaw = yaw;
       p.pitch = pitch;
     }
+    // the picture follows your feet, or the drone you fly
     const s = this.slip,
-      dx = x - p.x,
-      dy = y - p.y,
-      dz = z - p.z;
-    if (fresh || Math.hypot(dx, dy, dz) > 1.6) s.x = s.y = s.z = 0;
+      dx = d ? d.sx - d.x : x - p.x,
+      dy = d ? d.sy - d.y : y - p.y,
+      dz = d ? d.sz - d.z : z - p.z,
+      other = this.flown !== d;
+    this.flown = d;
+    if (fresh || other || Math.hypot(dx, dy, dz) > 1.6) s.x = s.y = s.z = 0;
     else {
       s.x += dx;
       s.y += dy;
@@ -381,7 +397,7 @@ export class Mirror extends Game {
     if (p.alive && this.live && this.phase !== 'over') {
       const c = { ...p.cmd, n: ++this.seq, dt };
       if (this.wait.length < 160) {
-        this.walk(p, c, dt);
+        this.carry(p, c, dt);
         this.wait.push(c);
         this.sent.push([c.n, dt, c.f || 0, c.s || 0, bits(c), p.yaw, p.pitch, this.time - this.delay]);
       }
@@ -436,6 +452,12 @@ export class Mirror extends Game {
       s.dist = s.d0 + Math.hypot(s.x - s.bx, s.y - s.by0, s.z - s.bz);
     }
     for (const s of this.thrown) if (!s.fuse) this.ahead(s, 15);
+    for (const d of this.drones) {
+      if (d === this.me.fly) continue;
+      this.ahead(d, d.on ? 0 : MAYFLY.fall);
+      d.yaw = turn(d.yaw, d.ty, Math.min(1, dt * 20));
+      d.pitch += (d.tp - d.pitch) * Math.min(1, dt * 20);
+    }
   }
   // things in the air are drawn where they are now, but never through a wall
   ahead(s, g) {

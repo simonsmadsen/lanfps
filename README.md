@@ -33,8 +33,11 @@ It prints the address the others open in their browser. One machine holds the ma
 ## What is in it
 
 - Rounds, sides, money, a shop, planting and defusing, overtime
-- 22 weapons and a bomb, covering bullets, bows, throwing, melee, rockets, beams, waves, homing shots and more
+- 23 weapons and a bomb, covering bullets, bows, throwing, melee, rockets, beams, waves, homing shots and more
 - 7 grenades: flash, fire, gas, smoke, bouncing, slow field, vortex
+- An umbrella in eight colours, held open in front of you as a shield until it tears
+- A beam trap for the walls, which goes off when an enemy crosses its beam
+- The Mayfly, a drone you fly yourself, which explodes when it crashes
 - Bots with three levels, who buy, take routes, hold places and use grenades
 - Up to 16 people on a server, with a list of servers, team choice, a host menu and spectators
 - A replay of how you died, and of the best kill in the round
@@ -61,7 +64,7 @@ It prints the address the others open in their browser. One machine holds the ma
 
 **What weapons look like.** `makeWeapon(id)` in `src/render/weapons.js` returns `{ group, muzzle }`. Return your own model there, and it appears in the hand, on the ground and in the shop.
 
-**Players.** `Body` in `src/render/people.js`. Keep the head where `headOf` in `src/sim/game.js` puts it, because that is where headshots count.
+**Players.** `Body` in `src/render/people.js`. Keep the head where `headOf` in `src/sim/game.js` puts it, because that is where headshots count. An open umbrella stops shots where `canopyOf` puts it.
 
 **Your own hands.** `src/render/hands.js`.
 

@@ -98,6 +98,25 @@ export const W = {
     quiet: 16,
     about: 'Thrown in an arc. Walk over them to take them back.',
   },
+  // A shield. mag is what the canopy can still take, in damage, so it follows the umbrella to the ground and back. open: seconds before it covers you
+  umbrella: {
+    name: 'Umbrella',
+    slot: 2,
+    cost: 800,
+    mode: 'shield',
+    dmg: 24,
+    push: 6.5,
+    pen: 0.7,
+    rate: 0.9,
+    range: 2.2,
+    sweep: 0.35,
+    mag: 400,
+    res: 0,
+    open: 0.35,
+    move: 5.4,
+    reward: 900,
+    about: 'Held open in front of you, it stops everything that hits it until it tears. Crouch to cover your legs. Click to shove. It takes the place of your pistol, and is whole again every round.',
+  },
   // cock: made ready again between shots, so rate is the pace you feel, not the reload
   shotgun: {
     name: 'Shotgun',
@@ -551,7 +570,34 @@ export const W = {
     zoom: [34, 13],
     move: 5.1,
     reward: 100,
-    about: 'One shot to the body kills. Right click to aim.',
+    twin: 'snipers',
+    about: 'One shot to the body kills. Right click to aim. Buy a second one to hold one in each hand.',
+  },
+  // What a second sniper turns the first one into, so it is not in SHOP itself.
+  // pair: the hands take turns, and this is the shortest time between them. rate is how long each rifle needs after its own shot
+  snipers: {
+    name: 'Dual Snipers',
+    slot: 1,
+    mode: 'gun',
+    dmg: 118,
+    push: 6.2,
+    pen: 0.975,
+    fall: 0.99,
+    rate: 1.7,
+    pair: 0.42,
+    cock: true,
+    mag: 16,
+    res: 48,
+    reload: 3.2,
+    spread: [5.5, 8.5, 5, 12],
+    scoped: [0.06, 3.2, 0.04, 6],
+    kick: [3.4, 0.6],
+    speed: 175,
+    grav: 0,
+    zoom: [34],
+    move: 4.7,
+    reward: 100,
+    about: 'One in each hand: two quick shots, then both need a moment. The scope stays up between the two. Heavy, and slow to reload.',
   },
   bomb: { name: 'Bomb', slot: 5, mode: 'bomb', move: 6.3, about: 'Plant it on a site.' },
 
@@ -612,12 +658,47 @@ export const W = {
     about: 'Drags enemies in, swallows shots, then explodes.',
   },
   fog: { name: 'Smoke Grenade', slot: 4, cost: 300, max: 1, mode: 'grenade', short: 'Hides', color: 0x9fb2cc, move: 6.3, about: 'Nobody sees through it.' },
+  trap: {
+    name: 'Beam Trap',
+    slot: 4,
+    cost: 500,
+    max: 10,
+    pack: 10,
+    mode: 'trap',
+    short: 'Goes on a wall',
+    color: 0xff5fa8,
+    move: 6.3,
+    about: 'Ten in a pack. Put one on a wall and it throws a beam straight out. An enemy who crosses the beam sets it off. It can be shot from afar.',
+  },
+  mayfly: {
+    name: 'Mayfly',
+    slot: 4,
+    cost: 900,
+    max: 1,
+    mode: 'drone',
+    short: 'Flies',
+    color: 0x5fd0c0,
+    move: 6.3,
+    reward: 300,
+    about: 'A little drone that you fly yourself for twelve seconds. It explodes when it crashes. Your body stands still meanwhile and can be hurt, and one shot brings the drone down.',
+  },
+  // what is in your hands while you fly it
+  pad: { name: 'Mayfly', slot: 4, mode: 'none', short: 'Flying', move: 6.3 },
 };
 for (const k in W) W[k].id = k;
-export const GRENADES = ['blind', 'fire', 'poison', 'fog', 'bouncer', 'slowfield', 'vortex'];
+export const GRENADES = ['blind', 'fire', 'poison', 'fog', 'bouncer', 'slowfield', 'vortex', 'trap', 'mayfly'];
 // time runs this slow inside a stolen slowfield: for feet, and for things in the air
 export const THICK = { walk: 0.42, air: 0.16 },
   VORTEX = { r: 6.2, pull: 21, bang: 3.6, dmg: 105 };
+// reach: how close to the wall you must be. beam: how far the light goes. arm: seconds before it comes on. most: how many one player can have up
+// A purchase gives pack of them, up to max in the pocket
+export const TRAP = { reach: 2.2, beam: 10, arm: 1.5, size: 0.17, r: 9, dmg: 150, push: 9, most: 10 };
+// speed: metres a second, slow: the same with the walk key held. grip: how fast it answers. life: seconds of power, and then it falls
+// size: half its width. fat: how close a shot must pass to hit it. crash: a softer touch than this, in metres a second, only stops it. top: as high as it goes
+export const MAYFLY = { speed: 10, slow: 4, grip: 3.4, life: 12, size: 0.2, tall: 0.18, fat: 0.3, crash: 3.5, top: 4.2, fall: 14, r: 4.5, dmg: 180, push: 9 };
+// The open canopy: a disc of radius r, out metres ahead of you and down metres below the top of your head. It tips with your aim, at most tilt.
+// thin: how much of a blast from the front still gets through
+export const CANOPY = { r: 0.66, out: 0.7, down: 0.66, tilt: 0.7, thin: 0.3 };
 export const GEAR = {
   vest: { name: 'Vest', cost: 650, about: 'Takes about a third of the damage to the body.' },
   helm: { name: 'Vest and Helmet', cost: 1000, about: 'Guards the head as well.' },
@@ -630,9 +711,11 @@ export const SHOP = [
   { title: 'Rifles', items: ['carbine', 'rifle'] },
   { title: 'Special', items: ['swarm', 'plasma', 'cryo', 'arc'] },
   { title: 'Heavy', items: ['cluster', 'charge', 'sniper', 'launcher'] },
-  { title: 'Gear', items: ['vest', 'helm', 'kit'] },
+  { title: 'Gear', items: ['vest', 'helm', 'kit', 'trap', 'umbrella', 'mayfly'] },
   { title: 'Grenades', items: ['blind', 'fire', 'poison', 'fog', 'bouncer', 'slowfield', 'vortex'] },
 ];
+// what buying this really gives you: a second sniper makes a pair
+export const offer = (id, p) => (W[id]?.twin && p?.prim?.id === id ? W[id].twin : id);
 export const costOf = (id, p) => {
   if (id === 'helm' && p && p.armor >= 100 && !p.helm) return 350;
   return (W[id] || GEAR[id]).cost;

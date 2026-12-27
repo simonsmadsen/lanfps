@@ -17,9 +17,13 @@ export function makeIcons() {
   sun.position.set(2, 3, 1);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.2), sun);
   for (const id of [...Object.keys(W), ...Object.keys(GEAR)]) {
-    const { group } = makeWeapon(id),
-      front = id in GEAR || id === 'boomerang' || id === 'bomb';
-    group.rotation.set(id === 'boomerang' ? 1.2 : 0, front ? 0.4 : -Math.PI / 2 - 0.25, 0);
+    const { group, sides } = makeWeapon(id),
+      front = id in GEAR || id === 'boomerang' || id === 'bomb' || id === 'trap' || id === 'mayfly';
+    group.rotation.set(id === 'boomerang' ? 1.2 : id === 'mayfly' ? 0.75 : id === 'umbrella' ? 0.35 : 0, id === 'umbrella' ? Math.PI - 0.75 : front ? 0.4 : -Math.PI / 2 - 0.25, 0);
+    // seen from the side a pair would hide behind itself
+    sides?.forEach((o, i) => {
+      o.position.y = i ? -0.11 : 0.11;
+    });
     scene.add(group);
     group.updateMatrixWorld(true);
     box.setFromObject(group);

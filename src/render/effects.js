@@ -1,7 +1,8 @@
 // Everything short-lived: shots in the air, sparks, explosions, clouds, things on the ground and the planted bomb.
 import * as THREE from 'three';
-import { W } from '../sim/weapons.js';
-import { makeWeapon } from './weapons.js';
+import { W, TRAP } from '../sim/weapons.js';
+import { makeWeapon, poseUmbrella } from './weapons.js';
+import { COLOR } from './people.js';
 
 const R = Math.random,
   UP = new THREE.Vector3(0, 0, -1),
@@ -67,6 +68,9 @@ export class Effects {
     this.thrown = new Map();
     this.clouds = new Map();
     this.items = new Map();
+    this.traps = new Map();
+    this.drones = new Map();
+    this.hum = false;
     this.beat = 0;
     this.inFog = 0;
     const bomb = (this.bomb = makeWeapon('bomb').group);
@@ -81,7 +85,7 @@ export class Effects {
     this.sparks.clear();
     for (const f of this.fading) this.scene.remove(f.o);
     this.fading = [];
-    for (const m of [this.shots, this.thrown, this.clouds, this.items]) {
+    for (const m of [this.shots, this.thrown, this.clouds, this.items, this.traps, this.drones]) {
       for (const o of m.values()) this.scene.remove(o);
       m.clear();
     }
@@ -140,6 +144,13 @@ export class Effects {
   flesh(e) {
     this.sparks.add(e.x, e.y, e.z, e.kills ? 22 : 10, e.vest ? 0xbfc9d4 : 0xc23a2e, 3.4, 0.5);
   }
+  // cloth flies where an umbrella is hit, and all of it when it tears
+  block(e) {
+    for (const c of [0xf9d13e, 0xf062a4, 0x25b5b0]) this.sparks.add(e.x, e.y, e.z, 2 + Math.min(6, e.n / 20), c, 3, 0.4);
+  }
+  tear(e) {
+    for (const c of [0xe8443a, 0xf58a2c, 0xf9d13e, 0x4fb84c, 0x25b5b0, 0x3a72e0, 0x8a4fd0, 0xf062a4]) this.sparks.add(e.x, e.y, e.z, 12, c, 5, 1, 4);
+  }
   burst(e) {
     this.boom(e, e.w.blast, e.w.rocket ? 0xffa347 : 0xff7a4a);
   }
@@ -159,6 +170,61 @@ export class Effects {
   }
   collapse(e) {
     this.boom(e, 4, 0x9a5cff);
+  }
+  trap(e) {
+    if (e.len) this.line([e.x, e.y, e.z], [e.x + e.nx * e.len, e.y, e.z + e.nz * e.len], 0xffffff, 0.05, 0.12);
+    this.boom(e, 6, 0xff7ab8);
+    this.sparks.add(e.x + e.nx * 0.2, e.y, e.z + e.nz * 0.2, 60, 0xffd9a0, 14, 0.8);
+  }
+  mayfly(e) {
+    this.boom(e, 4.5, 0x7fe8d6);
+    this.sparks.add(e.x, e.y, e.z, 50, 0xffc46a, 13, 0.8);
+    this.sparks.add(e.x, e.y, e.z, 16, 0xf4efe2, 7, 1.1);
+  }
+  // a drone that is hit
+  spark(e) {
+    this.sparks.add(e.x, e.y, e.z, 18, 0xffd45a, 5, 0.5);
+  }
+  // a trap on its wall, with its beam. The beam is the colour of the team it belongs to
+  makeTrap(o) {
+    const { group, lens } = makeWeapon('trap'),
+      color = COLOR[o.team],
+      beam = new THREE.Mesh(cube, plain(color, { transparent: true, opacity: 0.75, depthWrite: false })),
+      dot = new THREE.Mesh(ball, plain(color));
+    lens.material.color.copy(color);
+    beam.scale.set(0.018, 0.018, o.len);
+    beam.position.z = o.len / 2;
+    dot.scale.setScalar(0.03);
+    dot.position.z = o.len;
+    dot.visible = o.len < TRAP.beam;
+    const light = new THREE.Group();
+    light.add(beam, dot);
+    group.add(light);
+    group.position.set(o.x, o.y, o.z);
+    group.rotation.y = Math.atan2(o.nx, o.nz);
+    group.userData = { lens, light };
+    return group;
+  }
+  // shows where the trap in your hand would go. at: from trapSpot in the rules, or null
+  plan(at, team) {
+    if (this.ghost) {
+      this.scene.remove(this.ghost);
+      this.ghost.traverse((m) => {
+        if (m.isMesh && m.material !== this.ghostSkin) m.material.dispose();
+      });
+      this.ghost = null;
+    }
+    if (!at) return;
+    const o = (this.ghost = this.makeTrap({ ...at, team }));
+    this.ghostSkin ||= plain(0xffffff, { transparent: true, opacity: 0.45, depthWrite: false });
+    o.children[0].traverse((m) => {
+      if (!m.isMesh) return;
+      if (m === o.userData.lens) m.material.dispose();
+      m.material = this.ghostSkin;
+      m.castShadow = false;
+    });
+    o.userData.light.children[0].material.opacity = 0.3;
+    this.scene.add(o);
   }
   absorbed(e) {
     this.sparks.add(e.x, e.y, e.z, 6, 0x9a5cff, 2, 0.25);
@@ -209,7 +275,8 @@ export class Effects {
     m.scale.set(0.03, 0.03, w.seek ? 0.08 : 0.35);
     return m;
   }
-  update(g, dt, eye) {
+  // mine: the drone we look out of, which is not drawn
+  update(g, dt, eye, mine = null) {
     this.sync(
       this.shots,
       g.shots,
@@ -240,12 +307,60 @@ export class Effects {
       this.items,
       g.items,
       (o) => o,
-      (s) => makeWeapon(s.it.id).group,
+      (s) => {
+        const w = makeWeapon(s.it.id);
+        if (w.canopy) poseUmbrella(w, 0); // folded on the ground
+        return w.group;
+      },
       (o, s) => {
         o.position.set(s.x, s.y + 0.03, s.z);
         o.rotation.set(0, s.yaw || 0, s.it.id === 'bomb' ? 0 : Math.PI / 2);
       },
     );
+    this.sync(
+      this.traps,
+      g.traps,
+      (o) => o,
+      (o) => this.makeTrap(o),
+      (m, o) => {
+        const { lens, light } = m.userData,
+          left = o.at - g.time;
+        light.visible = left <= 0;
+        lens.visible = left <= 0 || left % 0.25 > 0.12;
+      },
+    );
+    this.sync(
+      this.drones,
+      g.drones,
+      (d) => d.id,
+      (d) => {
+        const w = makeWeapon('mayfly');
+        w.eye.material.color.copy(COLOR[d.team]);
+        w.group.scale.setScalar(1.35);
+        w.group.rotation.order = 'YXZ';
+        w.group.userData = w;
+        return w.group;
+      },
+      (o, d) => {
+        const s = Math.sin(d.yaw),
+          c = Math.cos(d.yaw);
+        o.visible = d !== mine;
+        o.position.set(d.x, d.y + 0.08, d.z);
+        if (d.on) {
+          // it leans the way it flies
+          o.rotation.set((s * d.vx + c * d.vz) * 0.045, d.yaw, (s * d.vz - c * d.vx) * 0.045);
+          for (const b of o.userData.blades) b.rotation.y += dt * 45;
+        } else {
+          o.rotation.x += dt * 7;
+          o.rotation.z += dt * 5;
+          this.sparks.add(d.x, d.y + 0.1, d.z, 1, 0x8a8f94, 0.8, 0.7, -1);
+        }
+        o.userData.eye.visible = !d.on || g.time % 0.4 > 0.08;
+      },
+    );
+    this.humT = (this.humT || 0) - dt;
+    this.hum = this.humT <= 0;
+    if (this.hum) this.humT = 0.45;
     this.sync(
       this.clouds,
       g.clouds,

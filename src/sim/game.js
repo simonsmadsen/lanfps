@@ -1,7 +1,7 @@
 // Match rules: rounds, economy, combat, grenades and the bomb. No rendering in here.
 import { World } from './world.js';
 import { Nav } from './nav.js';
-import { W, GEAR, GRENADES, THICK, VORTEX, BARE, SHOVE_MAX, costOf, damage, spreadOf } from './weapons.js';
+import { W, GEAR, GRENADES, THICK, VORTEX, TRAP, MAYFLY, CANOPY, BARE, SHOVE_MAX, costOf, offer, damage, spreadOf } from './weapons.js';
 import { GW, GH, facing, sites, spawns, buyZones, inRect, heightOf, zoneName } from './map.js';
 import { Brain, Council } from './bots.js';
 
@@ -66,6 +66,8 @@ export function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+// is it one to throw? The rest of slot 4 is put up or flown
+const thrown = (id) => W[id].mode === 'grenade';
 const dirOf = (yaw, pitch) => [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 
 // The width of a bouncer, as in CS2: about 21 cm across
@@ -126,7 +128,9 @@ export class Game {
     this.items = [];
     this.thrown = [];
     this.clouds = [];
+    this.traps = [];
     this.events = [];
+    this.drones = [];
     const names = NAMES.slice().sort(() => this.rand() - 0.5);
     this.online = online;
     this.trail = [];
@@ -211,6 +215,8 @@ export class Game {
     p.hp = 0;
     p.use = null;
     this.players = this.players.filter((q) => q !== p);
+    this.traps = this.traps.filter((o) => o.by !== p);
+    this.drones = this.drones.filter((o) => o.by !== p);
     if (this.objective.defuser === p) this.objective.defuser = null;
     for (const t in this.councils) {
       const c = this.councils[t];
@@ -256,6 +262,8 @@ export class Game {
     this.items = [];
     this.thrown = [];
     this.clouds = [];
+    this.traps = [];
+    this.drones = [];
     this.objective = { state: 'none' };
     for (const t in this.councils) {
       this.councils[t].newRound();
@@ -373,7 +381,7 @@ export class Game {
     this.phase = 'freeze';
     this.phaseEnd = this.time + R.freeze;
     this.liveAt = 0;
-    this.shots.length = this.items.length = this.thrown.length = this.clouds.length = 0;
+    this.shots.length = this.items.length = this.thrown.length = this.clouds.length = this.traps.length = this.drones.length = 0;
     this.winner = null;
     const slot = { atk: 0, def: 0 };
     for (const t of ['atk', 'def']) spawns[t].sort(() => this.rand() - 0.5);
@@ -420,6 +428,7 @@ export class Game {
       slowUntil: 0,
       poisonAt: -9,
       use: null,
+      fly: null,
       bomb: false,
       hurt: {},
       last: 2,
@@ -447,6 +456,7 @@ export class Game {
   }
 
   held(p) {
+    if (p.fly) return { id: 'pad' };
     return p.cur === 1
       ? p.prim
       : p.cur === 2
@@ -465,10 +475,16 @@ export class Game {
     return s === 1 ? !!p.prim : s === 2 ? !!p.side : s === 3 ? true : s === 4 ? p.nades.length > 0 : p.bomb;
   }
   select(p, s) {
-    if (!p.alive || p.use) return;
+    if (!p.alive || p.use || p.fly) return;
     if (s === p.cur) {
       if (s === 4 && p.nades.length > 1) {
-        p.nadeI = (p.nadeI + 1) % p.nades.length;
+        // on to the next kind, past the rest of the same
+        const n = p.nades.length,
+          i = p.nadeI % n;
+        let k = 1;
+        while (k < n && p.nades[(i + k) % n] === p.nades[i]) k++;
+        if (k === n) return;
+        p.nadeI = (i + k) % n;
         this.deploy(p);
       }
       return;
@@ -495,7 +511,7 @@ export class Game {
   }
 
   canBuy(p) {
-    if (!p.alive || p.driver) return false;
+    if (!p.alive || p.driver || p.fly) return false;
     if (this.phase === 'warmup') return true;
     if (this.phase !== 'freeze' && !(this.phase === 'live' && this.time < this.liveAt + RULES.buyTime)) return false;
     return inRect(buyZones[p.team], p.x, p.z);
@@ -508,11 +524,12 @@ export class Game {
     if (id === 'vest' && p.armor >= 100) return 'Already have it';
     if (id === 'helm' && p.armor >= 100 && p.helm) return 'Already have it';
     if (id === 'kit' && p.kit) return 'Already have it';
-    if (w && w.mode === 'grenade') {
-      if (p.nades.length >= 4) return 'No room for more';
+    if (w && w.slot === 4) {
+      if (w.mode === 'grenade' && p.nades.filter(thrown).length >= 4) return 'No room for more';
       if (p.nades.filter((q) => q === id).length >= w.max) return 'Carrying the most you can';
     }
-    if (w && w.slot === 1 && p.prim?.id === id) return 'Already have it';
+    if (w && !w.cost) return 'Not for sale';
+    if (w && w.slot === 1 && (p.prim?.id === id ? !w.twin : p.prim && p.prim.id === w.twin)) return 'Already have it';
     if (w && w.slot === 2 && p.side?.id === id) return 'Already have it';
     if (p.money < costOf(id, p)) return 'Not enough money';
     return null;
@@ -527,11 +544,17 @@ export class Game {
         p.armor = 100;
         if (id === 'helm') p.helm = true;
       }
-    } else if (w.mode === 'grenade') p.nades.push(id);
+    } else if (w.slot === 4) {
+      const n = Math.min(w.pack || 1, w.max - p.nades.filter((q) => q === id).length);
+      for (let i = 0; i < n; i++) p.nades.push(id);
+    }
     else {
-      const key = w.slot === 1 ? 'prim' : 'side';
-      if (p[key] && (key === 'prim' || p[key].id !== 'pistol')) this.drop(p, p[key]);
-      p[key] = { id, mag: w.mag, res: w.res };
+      const key = w.slot === 1 ? 'prim' : 'side',
+        both = offer(id, p);
+      // the second one joins the first, which keeps the rounds it had
+      if (both !== id) p[key] = { id: both, mag: p[key].mag + w.mag, res: p[key].res + w.res };
+      else if (p[key] && (key === 'prim' || p[key].id !== 'pistol')) this.drop(p, p[key]);
+      if (both === id) p[key] = { id, mag: w.mag, res: w.res };
       p.cur = w.slot;
       this.deploy(p);
     }
@@ -581,6 +604,8 @@ export class Game {
     this.stepShots(dt);
     this.stepThrown(dt);
     this.stepClouds(dt);
+    this.stepTraps();
+    this.stepDrones(dt);
     this.stepItems(dt);
     this.stepObjective(dt);
     this.stepPhase(t);
@@ -604,7 +629,7 @@ export class Game {
       ran = true;
       if (!p.alive) continue;
       p.lag = Math.max(0, Math.min(0.3, this.time - c.rt));
-      if (c.fire || c.alt || p.swing || p.draw) this.rewind(p.lag, p, () => this.stepPlayer(p, c, c.dt));
+      if (c.fire || c.alt || p.swing || p.draw || p.fly) this.rewind(p.lag, p, () => this.stepPlayer(p, c, c.dt));
       else this.stepPlayer(p, c, c.dt);
     }
     b.idle = ran ? 0 : b.idle + dt;
@@ -729,8 +754,17 @@ export class Game {
 
   // ---------------------------------------------------------------- one player
   stepPlayer(p, c, dt) {
-    this.walk(p, c, dt);
-    if (p.alive) this.act(p, c, dt);
+    if (p.fly) return this.pilot(p, c, dt);
+    this.carry(p, c, dt);
+    if (c.fly) p.wasFire = p.wasAlt = true; // still holding the keys that flew it
+    else if (p.alive) this.act(p, c, dt);
+  }
+  // Moves what the keys move: your feet, or the drone while you fly one. True when the drone hits something hard.
+  // c.fly: these keys were meant for a drone, which may be gone by now
+  carry(p, c, dt) {
+    const d = p.fly;
+    this.walk(p, d ? { duck: d.duck } : c.fly ? {} : c, dt);
+    return !!d && this.steer(d, c, dt);
   }
   walk(p, c, dt) {
     const t = this.time,
@@ -985,6 +1019,17 @@ export class Game {
         if (go) nade ? this.lob(p, held.id, p.pull) : this.fire(p, held, w);
         p.draw = 0;
       }
+    } else if (w.mode === 'trap') {
+      if (click && ready) this.setTrap(p);
+    } else if (w.mode === 'drone') {
+      if (click && ready) this.launch(p);
+    } else if (w.mode === 'shield') {
+      if (c.fire && ready) {
+        p.next = t + w.rate;
+        p.shotAt = t;
+        p.heavy = false;
+        this.smash(p, w, false);
+      }
     } else if (w.mode === 'bomb') {
       /* handled by useAction */
     } else if ((w.mode === 'auto' ? c.fire : click) && ready) {
@@ -1027,6 +1072,11 @@ export class Game {
     const t = this.time;
     it.mag--;
     p.next = t + w.rate + (w.cool ? w.cool * p.draw : 0);
+    if (w.pair) {
+      // the other hand is ready as soon as its own last shot, the one before this, is long enough ago
+      p.next = Math.max(t + w.pair, (it.at ?? -9) + w.rate);
+      it.at = t;
+    }
     p.shotAt = t;
     if (w.cool) it.cool = p.next;
     const pow = w.mode === 'bow' ? 0.3 + 0.7 * p.draw : 1,
@@ -1070,8 +1120,8 @@ export class Game {
     p.punchP += w.kick[0] * deg * k * (auto ? (n < 9 ? 1 : 0.32) : 1);
     p.punchY +=
       w.kick[1] * deg * k * (auto ? (n < 4 ? 0.3 * (this.rand() - 0.5) : Math.sin(n * 0.62) * 1.5 + (this.rand() - 0.5) * 0.5) : (this.rand() - 0.5) * 2);
-    if (w.zoom) p.zoom = 0;
-    this.emit('shot', { p, w, pow });
+    if (w.zoom && !(w.pair && p.next - t < w.rate / 2)) p.zoom = 0;
+    this.emit('shot', { p, w, pow, hand: w.pair ? it.mag % 2 : undefined });
     this.noise(p, w.quiet || 60, 'shot');
     if (it.id === 'javelin' && !it.mag) {
       p.side = null;
@@ -1147,7 +1197,58 @@ export class Game {
     }
     const l1 = cyl(0.22 + fat, q.y, q.y + h * 0.47);
     if (l1 !== null && (!best || l1 < best.t)) best = { t: l1, part: 'legs' };
+    // an umbrella in the way
+    if (this.shielded(q)) {
+      const { at, n } = this.canopyOf(q),
+        k = dx * n[0] + dy * n[1] + dz * n[2];
+      if (k < -0.05) {
+        const t = ((at[0] - ox) * n[0] + (at[1] - oy) * n[1] + (at[2] - oz) * n[2]) / k;
+        if (t >= 0 && t < max && (!best || t < best.t) && Math.hypot(ox + dx * t - at[0], oy + dy * t - at[1], oz + dz * t - at[2]) < CANOPY.r + fat)
+          best = { t, part: 'shield' };
+      }
+    }
     return best;
+  }
+  // ---------------------------------------------------------------- the umbrella
+  shielded(q) {
+    return q.cur === 2 && !!q.side && W[q.side.id].mode === 'shield' && q.alive && !q.use && this.time >= q.drawAt + W[q.side.id].open;
+  }
+  // the middle of the canopy and the way it faces. The drawn one (render/people.js) uses this too
+  canopyOf(q) {
+    const n = dirOf(q.yaw, Math.max(-CANOPY.tilt, Math.min(CANOPY.tilt, q.pitch))),
+      o = CANOPY.out;
+    return { at: [q.x + n[0] * o, q.y + q.h - CANOPY.down + n[1] * o, q.z + n[2] * o], n };
+  }
+  // is the umbrella of q between them and this place? For what has a width of its own: waves, blasts and swings
+  guards(q, x, y, z) {
+    if (!this.shielded(q)) return false;
+    const { n } = this.canopyOf(q),
+      dx = x - q.x,
+      dy = y - (q.y + q.h - CANOPY.down),
+      dz = z - q.z;
+    return (dx * n[0] + dy * n[1] + dz * n[2]) / (Math.hypot(dx, dy, dz) || 1) > 0.5;
+  }
+  // the canopy takes the blow
+  block(p, q, w, n, x, y, z, d) {
+    const it = q.side;
+    if (this.phase === 'over') return;
+    n = Math.ceil(n);
+    it.mag = Math.max(0, it.mag - n);
+    this.shove(q, d, (w.push || 4) * 0.3 * Math.min(1, n / (w.dmg || n)), null);
+    this.emit('block', { x, y, z, d, q, p, w, n });
+    if (q.brain) q.brain.wasHit(p, w.id);
+    if (it.mag) return;
+    q.side = null;
+    this.emit('tear', { q, p, x, y, z });
+    this.best(q);
+  }
+  // a blast at x, y, z that would do n: the canopy takes most of it. Returns how much is left for the one behind it
+  soak(q, by, n, x, y, z, w) {
+    if (q === by || n <= 0 || !this.guards(q, x, y, z)) return 1;
+    const l = Math.hypot(q.x - x, q.z - z) || 1,
+      { at } = this.canopyOf(q);
+    this.block(by, q, w, n * (1 - CANOPY.thin), ...at, [(q.x - x) / l, 0, (q.z - z) / l]);
+    return CANOPY.thin;
   }
   firstPlayer(p, ox, oy, oz, d, max, fat) {
     let hit = null;
@@ -1173,6 +1274,7 @@ export class Game {
         wall = h ? { t: h.t, b: h.box, nx: h.nx, ny: h.ny, nz: h.nz } : null;
       const hit = this.firstPlayer(p, x, y, z, d, wall ? wall.t : left, 0);
       const end = hit ? hit.t : wall ? wall.t : left;
+      this.prick(p, x, y, z, d, end);
       if (i === 0) this.emit('tracer', { p, w, x, y, z, d, len: end });
       if (hit) {
         this.wound(p, hit.q, w, trav + hit.t, hit.part, dmg, x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t, d);
@@ -1209,8 +1311,14 @@ export class Game {
         const r = this.rayPlayer(q, x, y, z, d[0], d[1], d[2], hit ? hit.t : max, 0.03);
         if (r) hit = { ...r, q };
       }
+      this.prick(p, x, y, z, d, max);
       if (hit) {
         gone.add(hit.q);
+        if (hit.part === 'shield') {
+          this.wound(p, hit.q, w, trav + hit.t, 'shield', dmg, x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t, d);
+          trav += hit.t;
+          break;
+        }
         this.wound(p, hit.q, w, trav + hit.t, hit.part, dmg, x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t, d);
         dmg *= 0.8;
         continue;
@@ -1239,6 +1347,7 @@ export class Game {
       end = hit ? hit.t : max,
       at = [x + d[0] * end, y + d[1] * end, z + d[2] * end],
       path = [at];
+    this.prick(p, x, y, z, d, end);
     if (hit) {
       this.wound(p, hit.q, w, hit.t, hit.part, w.dmg, ...at, d);
       let next = null,
@@ -1255,12 +1364,13 @@ export class Game {
         const to = [next.x, next.y + next.h * 0.65, next.z],
           e = to.map((v, i) => (v - at[i]) / (nd || 1));
         path.push(to);
-        this.wound(p, next, w, hit.t + nd, 'chest', w.dmg * w.chain.k, ...to, e);
+        this.wound(p, next, w, hit.t + nd, this.guards(next, ...at) ? 'shield' : 'chest', w.dmg * w.chain.k, ...to, e);
       }
     } else if (h) this.emit('impact', { x: at[0], y: at[1], z: at[2], nx: h.nx, ny: h.ny, nz: h.nz, m: h.box.m, w, d });
     this.emit('bolt', { p, w, x, y, z, path });
   }
   wound(p, q, w, dist, part, base, x, y, z, d) {
+    if (part === 'shield') return this.block(p, q, w, base * Math.pow(w.fall ?? 1, dist / 12.7), x, y, z, d);
     const r = damage(w, dist, part, q, base);
     if (w.slow) q.slowUntil = this.time + 0.8;
     // spent pellets and half-drawn arrows shove less
@@ -1370,6 +1480,7 @@ export class Game {
     }
     for (const t in this.councils) this.councils[t].death(q, p);
     this.emit('kill', { q, p, how, part, assist });
+    if (q.fly) this.letGo(q.fly, 'dead');
     this.release(q);
   }
 
@@ -1385,7 +1496,9 @@ export class Game {
       max = wall ? wall.t : w.range;
     const imp = wall && { x: p.x + d[0] * wall.t, y: e + d[1] * wall.t, z: p.z + d[2] * wall.t, nx: wall.nx, ny: wall.ny, nz: wall.nz, m: wall.box.m, w };
     const h = this.firstPlayer(p, p.x, e, p.z, d, max, 0.14);
-    if (h) {
+    this.prick(p, p.x, e, p.z, d, h ? h.t : max);
+    if (h?.part === 'shield') this.block(p, h.q, w, heavy ? w.heavy : w.dmg, p.x + d[0] * h.t, e + d[1] * h.t, p.z + d[2] * h.t, d);
+    else if (h) {
       const back = Math.cos(p.yaw - h.q.yaw) > 0.55;
       const r = damage(w, 0, 'chest', h.q, (heavy ? w.heavy : w.dmg) * (back ? 2.4 : 1));
       this.strike(p, h.q, w, r, 'chest', p.x + d[0] * h.t, e + d[1] * h.t, p.z + d[2] * h.t, d, w.push * (heavy ? 2 : 1), { blade: true });
@@ -1398,6 +1511,7 @@ export class Game {
       d = dirOf(p.yaw, p.pitch),
       wall = this.world.ray(p.x, e, p.z, ...d, w.range);
     let n = 0;
+    this.prick(p, p.x, e, p.z, d, wall ? wall.t : w.range, 0.3);
     for (const q of this.players) {
       if (!q.alive || q.team === p.team) continue;
       const dx = q.x - p.x,
@@ -1411,8 +1525,13 @@ export class Game {
         !this.world.clear(p.x, e, p.z, q.x, q.y + q.h * 0.65, q.z)
       )
         continue;
-      const out = [dx / flat, 0.1, dz / flat],
-        r = damage(w, 0, 'chest', q, heavy ? w.heavy : w.dmg);
+      const out = [dx / flat, 0.1, dz / flat];
+      if (this.guards(q, p.x, e, p.z)) {
+        n++;
+        this.block(p, q, w, heavy ? w.heavy : w.dmg, ...this.canopyOf(q).at, out);
+        continue;
+      }
+      const r = damage(w, 0, 'chest', q, heavy ? w.heavy : w.dmg);
       n++;
       this.strike(p, q, w, r, 'chest', q.x - out[0] * 0.3, q.y + q.h * 0.68, q.z - out[2] * 0.3, out, w.push * (heavy ? 1.3 : 1), { blade: true, blunt: true });
     }
@@ -1461,6 +1580,7 @@ export class Game {
         h = this.world.ray(s.x, s.y, s.z, ...d, left),
         go = h ? Math.max(0, h.t - 0.04) : left,
         hit = this.firstPlayer(s.by, s.x, s.y, s.z, d, go, 0.16);
+      this.prick(s.by, s.x, s.y, s.z, d, hit ? hit.t : go, 0.1);
       if (hit) {
         s.x += d[0] * hit.t;
         s.y += d[1] * hit.t;
@@ -1529,6 +1649,7 @@ export class Game {
       go = h ? Math.max(0, h.t - 0.02) : left,
       r = k.r0 + (k.r1 - k.r0) * Math.min(1, s.dist / k.len),
       hit = (s.hit ||= new Set());
+    this.prick(s.by, s.x, s.y, s.z, d, go, r);
     s.x += d[0] * go;
     s.y += d[1] * go;
     s.z += d[2] * go;
@@ -1544,7 +1665,7 @@ export class Game {
       if (Math.abs(along) > 0.55 + go || Math.abs(side) > r + 0.25 || s.y < q.y - 0.7 || s.y > q.y + q.h + 0.7) continue;
       if (!this.world.clear(s.x, s.y, s.z, q.x, q.y + q.h * 0.6, q.z)) continue;
       hit.add(q.id);
-      this.wound(s.by, q, w, 0, 'chest', s.dmg * f, q.x - d[0] * 0.25, q.y + q.h * 0.65, q.z - d[2] * 0.25, d);
+      this.wound(s.by, q, w, 0, this.guards(q, s.ox, s.oy, s.oz) ? 'shield' : 'chest', s.dmg * f, q.x - d[0] * 0.25, q.y + q.h * 0.65, q.z - d[2] * 0.25, d);
     }
     for (const c of this.clouds) if (c.kind === 'fog' && Math.hypot(c.x - s.x, c.z - s.z) < c.r * 0.7) c.t1 = Math.min(c.t1, this.time + 0.7);
     for (const o of this.thrown)
@@ -1610,6 +1731,7 @@ export class Game {
     const h = this.world.ray(s.x, s.y, s.z, d[0], d[1], d[2], left, false, s.skip);
     const wall = h && { t: h.t, b: h.box, nx: h.nx, ny: h.ny, nz: h.nz };
     const hit = this.firstPlayer(s.by, s.x, s.y, s.z, d, wall ? wall.t : left, s.w.bolt ? 0.03 : 0.025);
+    this.prick(s.by, s.x, s.y, s.z, d, hit ? hit.t : wall ? wall.t : left);
     if (hit) {
       s.dead = true;
       s.x += d[0] * hit.t;
@@ -1684,7 +1806,7 @@ export class Game {
       // only the heart of the sphere can strike a head
       const r = this.rayPlayer(hit, s.x - d[0] * 0.5, s.y - d[1] * 0.5, s.z - d[2] * 0.5, d[0], d[1], d[2], 2.2, 0.02),
         up = (s.y - hit.y) / hit.h,
-        part = r?.part === 'head' ? 'head' : up > 0.6 ? 'chest' : up > 0.42 ? 'belly' : 'legs';
+        part = this.guards(hit, s.x - d[0], s.y - d[1], s.z - d[2]) ? 'shield' : r?.part === 'head' ? 'head' : up > 0.6 ? 'chest' : up > 0.42 ? 'belly' : 'legs';
       this.wound(s.by, hit, w, s.dist, part, s.dmg, s.x, s.y, s.z, d);
       this.burstOrb(s, d, null, hit);
     } else if (h) this.burstOrb(s, d, h, null);
@@ -1726,6 +1848,7 @@ export class Game {
           lag: 0,
         });
       }
+    this.jar(s.by, x, y, z, w.blast);
     for (const q of this.players) {
       if (!q.alive || q === struck || (q.team === s.by.team && q !== s.by)) continue;
       const cy = Math.max(q.y, Math.min(q.y + q.h, y)),
@@ -1734,7 +1857,9 @@ export class Game {
       if (!this.world.clear(x, y, z, q.x, q.y + q.h * 0.6, q.z) && !this.world.clear(x, y, z, q.x, q.y + q.h - 0.15, q.z)) continue;
       const k = 1 - dd / w.blast,
         own = q === s.by,
-        r = damage(w, 0, 'chest', q, w.splash * (0.25 + 0.75 * k) * (own ? 0.5 : 1)),
+        raw = w.splash * (0.25 + 0.75 * k) * (own ? 0.5 : 1),
+        thin = this.soak(q, s.by, raw, x, y, z, w),
+        r = damage(w, 0, 'chest', q, raw * thin),
         l = Math.hypot(q.x - x, q.z - z) || 1,
         out = [(q.x - x) / l, 0, (q.z - z) / l];
       if (own) {
@@ -1745,7 +1870,7 @@ export class Game {
         }
         this.hurt(q, q, r.hp, w.as || w.id, null, r.armor);
       } else
-        this.strike(s.by, q, w, r, 'chest', q.x - out[0] * 0.25, cy > q.y + 1 ? cy : q.y + 1, q.z - out[2] * 0.25, out, w.push * 0.7 * k, { splash: true });
+        this.strike(s.by, q, w, r, 'chest', q.x - out[0] * 0.25, cy > q.y + 1 ? cy : q.y + 1, q.z - out[2] * 0.25, out, w.push * 0.7 * k * thin, { splash: true });
     }
   }
   lob(p, id, pow) {
@@ -1767,9 +1892,9 @@ export class Game {
       t: this.time,
     });
     this.emit('lob', { p, id });
-    p.nadeI = 0;
+    p.nadeI = Math.max(0, p.nades.findIndex(thrown));
     p.next = this.time + 0.45;
-    if (!p.nades.length || p.brain) {
+    if (!p.nades.some(thrown) || p.brain) {
       p.cur = p.prim ? 1 : p.side ? 2 : 3;
       p.drawAt = this.time + 0.25;
       p.next = this.time + 0.7;
@@ -1847,13 +1972,16 @@ export class Game {
         this.clouds.push({ kind: 'slowfield', x: s.x, y: gy + 0.9, z: s.z, r: 4.3, t0: this.time, t1: this.time + 7, by: s.by, acc: {} });
         this.emit('cloud', { kind: 'slowfield', x: s.x, y: gy + 0.9, z: s.z });
       } else if (s.id === 'fire') {
+        this.jar(s.by, s.x, s.y + 0.1, s.z, 5.2);
         for (const q of this.players) {
           if (!q.alive || (q.team === s.by.team && q !== s.by)) continue;
           const dd = Math.hypot(q.x - s.x, q.y + 0.9 - s.y, q.z - s.z);
           if (dd > 5.2 || !(this.world.clear(s.x, s.y + 0.1, s.z, q.x, q.y + 1.1, q.z) || this.world.clear(s.x, s.y + 0.1, s.z, q.x, q.y + 1.6, q.z))) continue;
-          const n = 96 * (1 - (dd / 5.2) ** 1.6),
+          const raw = 96 * (1 - (dd / 5.2) ** 1.6),
+            thin = this.soak(q, s.by, raw, s.x, s.y, s.z, W.fire),
+            n = raw * thin,
             arm = q.armor > 0;
-          this.shove(q, [q.x - s.x, 0, q.z - s.z], 10.5 * (1 - dd / 5.2) * (arm ? 1 : 1.4), null);
+          this.shove(q, [q.x - s.x, 0, q.z - s.z], 10.5 * (1 - dd / 5.2) * thin * (arm ? 1 : 1.4), null);
           this.hurt(q, s.by, Math.floor(n * (arm ? 0.6 : 1)), 'fire', null, arm ? Math.ceil(n * 0.2) : 0);
         }
         this.clouds.push({ kind: 'burn', x: s.x, y: gy, z: s.z, r: 2.3, t0: this.time, t1: this.time + 4.5, by: s.by, acc: {} });
@@ -1870,13 +1998,16 @@ export class Game {
   }
   // everyone near a blast that is not a friend of whoever set it off
   blast(x, y, z, r, dmg, by, how, push) {
+    this.jar(by, x, y + 0.1, z, r);
     for (const q of this.players) {
       if (!q.alive || (q.team === by.team && q !== by)) continue;
       const D = Math.hypot(q.x - x, q.y + 0.9 - y, q.z - z);
       if (D > r || !(this.world.clear(x, y + 0.1, z, q.x, q.y + 1.1, q.z) || this.world.clear(x, y + 0.1, z, q.x, q.y + 1.6, q.z))) continue;
-      const n = dmg * (1 - (D / r) ** 1.7) * (q === by ? 0.5 : 1),
+      const raw = dmg * (1 - (D / r) ** 1.7) * (q === by ? 0.5 : 1),
+        thin = this.soak(q, by, raw, x, y, z, W[how]),
+        n = raw * thin,
         arm = q.armor > 0;
-      this.shove(q, [q.x - x, 0, q.z - z], push * (1 - D / r) * (arm ? 1 : 1.4), null);
+      this.shove(q, [q.x - x, 0, q.z - z], push * (1 - D / r) * thin * (arm ? 1 : 1.4), null);
       this.hurt(q, by, Math.floor(n * (arm ? 0.64 : 1)), how, null, arm ? Math.ceil(n * 0.2) : 0);
     }
   }
@@ -1897,6 +2028,222 @@ export class Game {
     s.vy = h.ny > 0.5 ? 6.4 : h.ny < -0.5 ? -1 : Math.max(s.vy * 0.5, 2);
     return true;
   }
+  // ---------------------------------------------------------------- traps on the walls
+  // where a trap would sit if p put it up now, and how far its beam would reach. Null if there is no good wall
+  trapSpot(p) {
+    const w = this.world,
+      e = this.eye(p),
+      d = dirOf(p.yaw, p.pitch),
+      h = w.ray(p.x, e, p.z, ...d, TRAP.reach);
+    if (!h || h.ny) return null;
+    const { nx, nz } = h,
+      x = p.x + d[0] * h.t + nx * 0.05,
+      y = e + d[1] * h.t,
+      z = p.z + d[2] * h.t + nz * 0.05,
+      k = TRAP.size;
+    // wall behind the whole box, and nothing in front of it
+    for (const [a, b] of [[k, 0], [-k, 0], [0, k], [0, -k]]) if (!w.solidAt(x - nx * 0.07 - nz * a, y + b, z - nz * 0.07 + nx * a)) return null;
+    const ax = Math.abs(nz) * k + 0.03,
+      az = Math.abs(nx) * k + 0.03;
+    if (w.overlap(x - ax, y - k, z - az, x + ax, y + k, z + az)) return null;
+    if (this.traps.some((o) => Math.hypot(o.x - x, o.y - y, o.z - z) < k * 2.4)) return null;
+    const far = w.ray(x, y, z, nx, 0, nz, TRAP.beam),
+      len = far ? far.t : TRAP.beam;
+    return len < 1 ? null : { x, y, z, nx, nz, len };
+  }
+  setTrap(p) {
+    const at = this.trapSpot(p);
+    if (!at) {
+      this.emit('dry', { p });
+      p.next = this.time + 0.3;
+      return;
+    }
+    p.nades.splice(p.nades.indexOf('trap'), 1);
+    const mine = this.traps.filter((o) => o.by === p);
+    if (mine.length >= TRAP.most) this.traps = this.traps.filter((o) => o !== mine[0]);
+    this.traps.push({ ...at, by: p, team: p.team, at: this.time + TRAP.arm, on: false, hit: false });
+    this.emit('trapSet', { p, x: at.x, y: at.y, z: at.z });
+    this.noise(p, 12, 'glass');
+    p.nadeI = Math.max(0, p.nades.indexOf('trap'));
+    p.next = this.time + 0.6;
+    if (!p.nades.includes('trap') || p.brain) {
+      p.cur = p.prim ? 1 : p.side ? 2 : 3;
+      this.deploy(p);
+    } else p.drawAt = this.time;
+  }
+  // a shot along this line sets off the enemy traps it touches, and brings down their drones.
+  // That happens in stepTraps and stepDrones, when everyone is where they really are
+  prick(by, x, y, z, d, len, fat = 0) {
+    for (const o of this.drones.length ? [...this.traps, ...this.drones] : this.traps) {
+      if (o.team === by.team) continue;
+      const X = o.x - x,
+        Y = o.y - y,
+        Z = o.z - z,
+        t = Math.max(0, Math.min(len, X * d[0] + Y * d[1] + Z * d[2]));
+      if (Math.hypot(X - d[0] * t, Y - d[1] * t, Z - d[2] * t) < (o.size || TRAP.size) + fat) o.hit = true;
+    }
+  }
+  // and so does a blast near by
+  jar(by, x, y, z, r) {
+    for (const o of this.traps)
+      if (o.team !== by.team && Math.hypot(o.x - x, o.y - y, o.z - z) < r * 0.8 && this.world.clear(x, y, z, o.x + o.nx * 0.05, o.y, o.z + o.nz * 0.05)) o.hit = true;
+    for (const o of this.drones) if (o.team !== by.team && Math.hypot(o.x - x, o.y - y, o.z - z) < r * 0.8 && this.world.clear(x, y, z, o.x, o.y, o.z)) o.hit = true;
+  }
+  stepTraps() {
+    if (!this.traps.length) return;
+    for (const o of this.traps) {
+      if (!o.on && this.time >= o.at) {
+        o.on = true;
+        this.emit('trapOn', { x: o.x, y: o.y, z: o.z });
+      }
+      if (o.on && !o.hit) o.hit = this.players.some((q) => q.alive && q.team !== o.team && Math.abs(q.y + 0.9 - o.y) < 2 && Math.hypot(q.x - o.x, q.z - o.z) < o.len + 1 && this.rayPlayer(q, o.x, o.y, o.z, o.nx, 0, o.nz, o.len, 0.02));
+    }
+    const go = this.traps.filter((o) => o.hit);
+    if (!go.length) return;
+    this.traps = this.traps.filter((o) => !o.hit);
+    for (const o of go) {
+      const x = o.x + o.nx * 0.1,
+        z = o.z + o.nz * 0.1;
+      this.emit('trapBlow', { x, y: o.y, z, nx: o.nx, nz: o.nz, len: o.on ? o.len : 0, team: o.team });
+      this.noise({ x, y: o.y, z }, 45, 'shot', o.team);
+      this.blast(x, o.y, z, TRAP.r, TRAP.dmg, o.by, 'trap', TRAP.push);
+    }
+  }
+  // ---------------------------------------------------------------- the drone
+  // where a drone would start if p let it go now. Null if there is no room for it
+  launchSpot(p) {
+    const e = this.eye(p) - 0.05,
+      k = MAYFLY.size + 0.02,
+      dx = -Math.sin(p.yaw),
+      dz = -Math.cos(p.yaw);
+    for (const f of [0.7, 0.3, 0]) {
+      const x = p.x + dx * f,
+        z = p.z + dz * f;
+      if (!this.world.overlap(x - k, e - 0.02, z - k, x + k, e + MAYFLY.tall + 0.02, z + k) && this.world.clear(p.x, e + 0.05, p.z, x, e + 0.05, z)) return { x, y: e, z };
+    }
+    return null;
+  }
+  launch(p) {
+    const at = p.ground && this.launchSpot(p);
+    if (!at) {
+      this.emit('dry', { p });
+      p.next = this.time + 0.3;
+      return;
+    }
+    p.nades.splice(p.nades.indexOf('mayfly'), 1);
+    p.nadeI = 0;
+    p.zoom = p.draw = 0;
+    p.shotAt = this.time;
+    // r and h make it a body for World. duck: the pilot stays as low as they were
+    const d = {
+      id: ++this.sid || (this.sid = 1),
+      by: p,
+      team: p.team,
+      on: true,
+      ...at,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: p.yaw,
+      pitch: p.pitch,
+      r: MAYFLY.size,
+      h: MAYFLY.tall,
+      size: MAYFLY.fat,
+      duck: p.crouch > 0.5,
+      t0: this.time,
+      end: this.time + MAYFLY.life,
+      hit: false,
+    };
+    p.fly = d;
+    this.drones.push(d);
+    this.emit('droneUp', { p, x: d.x, y: d.y, z: d.z });
+    this.noise(p, 16, 'glass');
+  }
+  // One bit of flying. Forward is where you look, up and down too. True when it hits something hard.
+  // Both the server and the pilot's own screen run this, so it only touches the drone
+  steer(d, c, dt) {
+    if (d.stop) return true;
+    if (c.yaw !== undefined) {
+      d.yaw = c.yaw;
+      d.pitch = Math.max(-1.54, Math.min(1.54, c.pitch));
+    }
+    const f = c.f || 0,
+      s = c.s || 0,
+      v = dirOf(d.yaw, d.pitch);
+    let x = v[0] * f + Math.cos(d.yaw) * s,
+      y = v[1] * f + (c.jump ? 0.7 : 0) - (c.duck ? 0.7 : 0),
+      z = v[2] * f - Math.sin(d.yaw) * s;
+    const l = Math.max(1, Math.hypot(x, y, z)) / (c.walk ? MAYFLY.slow : MAYFLY.speed),
+      k = 1 - Math.exp(-dt * MAYFLY.grip);
+    d.vx += (x / l - d.vx) * k;
+    d.vy += (y / l - d.vy) * k;
+    d.vz += (z / l - d.vz) * k;
+    if (d.y > MAYFLY.top && d.vy > 0) d.vy = 0;
+    return (d.stop = this.glideOn(d, this.inSlowField(d.x, d.y, d.z) ? dt * THICK.walk : dt, MAYFLY.crash));
+  }
+  // moves a drone through the world. A touch harder than most is a crash; a softer one just stops it that way
+  glideOn(d, dt, most) {
+    const n = Math.max(1, Math.ceil((Math.max(Math.abs(d.vx), Math.abs(d.vy), Math.abs(d.vz)) * dt) / 0.15));
+    for (let i = 0; i < n; i++)
+      for (const [ax, u] of [
+        ['x', 'vx'],
+        ['y', 'vy'],
+        ['z', 'vz'],
+      ])
+        if (this.world._axis(d, ax, (d[u] * dt) / n)) {
+          if (Math.abs(d[u]) > most) return true;
+          d[u] = 0;
+        }
+    return false;
+  }
+  // The pilot stands still and only the drone moves. Click sets it off, right click lets go of it
+  pilot(p, c, dt) {
+    const d = p.fly,
+      hit = this.carry(p, c, dt),
+      click = c.fire && !p.wasFire && this.time > d.t0 + 0.4,
+      alt = c.alt && !p.wasAlt;
+    p.wasFire = c.fire;
+    p.wasAlt = c.alt;
+    if (!d.on) return; // the pilot died just now
+    if (hit || click || this.bumps(d)) this.burstDrone(d);
+    else if (alt) this.letGo(d, 'let');
+  }
+  // is there a foe in its way?
+  bumps(d) {
+    return this.players.some((q) => q.alive && q.team !== d.team && d.y < q.y + q.h + 0.1 && d.y + d.h > q.y && Math.hypot(q.x - d.x, q.z - d.z) < 0.27 + d.r);
+  }
+  // Nobody flies it any more, so it falls. why: 'shot', 'empty', 'let' or 'dead'
+  letGo(d, why) {
+    const p = d.by;
+    if (!d.on) return;
+    d.on = false;
+    d.stop = false;
+    p.fly = null;
+    if (why) this.emit('droneDown', { p, why, x: d.x, y: d.y, z: d.z });
+    if (p.alive) this.best(p);
+  }
+  burstDrone(d) {
+    this.drones = this.drones.filter((o) => o !== d);
+    this.emit('droneBlow', { p: d.by, x: d.x, y: d.y, z: d.z });
+    this.letGo(d);
+    this.noise(d, 45, 'shot');
+    this.blast(d.x, d.y, d.z, MAYFLY.r, MAYFLY.dmg, d.by, 'mayfly', MAYFLY.push);
+  }
+  stepDrones(dt) {
+    for (const d of this.drones.slice()) {
+      if (d.on) {
+        if (d.hit) this.letGo(d, 'shot');
+        else if (this.time >= d.end) this.letGo(d, 'empty');
+        else if (this.time > (d.hum || 0)) {
+          d.hum = this.time + 0.7;
+          this.noise(d, 13, 'step');
+        }
+        continue;
+      }
+      d.vy -= MAYFLY.fall * dt;
+      if (this.glideOn(d, this.inSlowField(d.x, d.y, d.z) ? dt * THICK.walk : dt, 0) || this.bumps(d) || d.y < -9) this.burstDrone(d);
+    }
+  }
   open(s) {
     this.clouds.push({ kind: 'vortex', x: s.x, y: s.y, z: s.z, r: VORTEX.r, t0: this.time, t1: this.time + 2.1, by: s.by, acc: {} });
     this.emit('cloud', { kind: 'vortex', x: s.x, y: s.y, z: s.z });
@@ -1905,13 +2252,14 @@ export class Game {
     this.emit('flare', { x: s.x, y: s.y, z: s.z });
     for (const q of this.players) {
       if (!q.alive) continue;
-      const e = this.eye(q),
-        dx = s.x - q.x,
+      const o = q.fly || q, // a pilot sees through the drone
+        e = q.fly ? o.y + 0.1 : this.eye(q),
+        dx = s.x - o.x,
         dy = s.y - e,
-        dz = s.z - q.z,
+        dz = s.z - o.z,
         d = Math.hypot(dx, dy, dz);
-      if (d > 32 || this.fogged(q.x, e, q.z, s.x, s.y, s.z) || !this.world.clear(s.x, s.y, s.z, q.x, e, q.z)) continue;
-      const f = dirOf(q.yaw, q.pitch),
+      if (d > 32 || this.fogged(o.x, e, o.z, s.x, s.y, s.z) || !this.world.clear(s.x, s.y, s.z, o.x, e, o.z)) continue;
+      const f = dirOf(o.yaw, o.pitch),
         dot = (f[0] * dx + f[1] * dy + f[2] * dz) / (d || 1);
       const look = dot > 0.6 ? 1 : dot > 0.1 ? 0.6 : 0.22,
         near = Math.max(0.25, 1 - d / 34);
