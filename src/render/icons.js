@@ -18,8 +18,8 @@ export function makeIcons() {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.2), sun);
   for (const id of [...Object.keys(W), ...Object.keys(GEAR)]) {
     const { group } = makeWeapon(id),
-      front = id in GEAR || id === 'boomerang' || id === 'bomb';
-    group.rotation.set(id === 'boomerang' ? 1.2 : 0, front ? 0.4 : -Math.PI / 2 - 0.25, 0);
+      front = id in GEAR || ['boomerang', 'bomb', 'shield', 'crate', 'turret', 'dollars'].includes(id);
+    group.rotation.set(id === 'boomerang' || id === 'dollars' ? 1.2 : id === 'crate' ? 0.35 : 0, id === 'turret' || id === 'shield' ? Math.PI + 0.5 : front ? 0.4 : -Math.PI / 2 - 0.25, 0);
     scene.add(group);
     group.updateMatrixWorld(true);
     box.setFromObject(group);

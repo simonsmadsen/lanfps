@@ -82,6 +82,7 @@ export const ACTIONS = [
       ['slot3', 'Knife or baton', 'Digit3', ''],
       ['slot4', 'Grenades', 'Digit4', ''],
       ['slot5', 'Bomb', 'Digit5', ''],
+      ['slot6', 'Crates and turret', 'Digit6', ''],
     ],
   ],
   [

@@ -1,7 +1,8 @@
 // Everything short-lived: shots in the air, sparks, explosions, clouds, things on the ground and the planted bomb.
 import * as THREE from 'three';
-import { W } from '../sim/weapons.js';
+import { W, BUILD, STORM } from '../sim/weapons.js';
 import { makeWeapon } from './weapons.js';
+import { lasseHead, bill, turret, crateShape, crateMat } from './gadgets.js';
 
 const R = Math.random,
   UP = new THREE.Vector3(0, 0, -1),
@@ -14,7 +15,7 @@ const ball = new THREE.SphereGeometry(1, 20, 14),
   cube = new THREE.BoxGeometry(1, 1, 1);
 const plain = (color, o = {}) => new THREE.MeshBasicMaterial({ color, ...o });
 // colours of the clouds that grenades leave behind
-const CLOUD = { fog: [0xb8bec4, 0.93], poison: [0x7fc34a, 0.35], burn: [0xff7a2a, 0.45], slowfield: [0xf2cf7a, 0.22], vortex: [0x7a3fe0, 0.4] };
+const CLOUD = { fog: [0xb8bec4, 0.93], poison: [0x7fc34a, 0.35], burn: [0xff7a2a, 0.45], slowfield: [0xf2cf7a, 0.22], bigfart: [0x8f8a24, 0.36], vortex: [0x7a3fe0, 0.4] };
 
 // many small dots drawn at once
 class Sparks {
@@ -67,6 +68,11 @@ export class Effects {
     this.thrown = new Map();
     this.clouds = new Map();
     this.items = new Map();
+    this.guns = new Map();
+    // where the next crate or turret would go
+    this.plan = new THREE.Mesh(cube, plain(0x7dff8a, { transparent: true, opacity: 0.35, depthWrite: false }));
+    this.plan.visible = false;
+    this.scene.add(this.plan);
     this.beat = 0;
     this.inFog = 0;
     const bomb = (this.bomb = makeWeapon('bomb').group);
@@ -81,7 +87,7 @@ export class Effects {
     this.sparks.clear();
     for (const f of this.fading) this.scene.remove(f.o);
     this.fading = [];
-    for (const m of [this.shots, this.thrown, this.clouds, this.items]) {
+    for (const m of [this.shots, this.thrown, this.clouds, this.items, this.guns]) {
       for (const o of m.values()) this.scene.remove(o);
       m.clear();
     }
@@ -125,7 +131,7 @@ export class Effects {
     this.line(at, [e.x + e.d[0] * e.len, e.y + e.d[1] * e.len, e.z + e.d[2] * e.len], 0xfff1c9, 0.012, 0.06);
   }
   beam(e, at) {
-    this.line(at, [e.x + e.d[0] * e.len, e.y + e.d[1] * e.len, e.z + e.d[2] * e.len], 0xffe37a, 0.04 + 0.05 * e.pow, 0.3);
+    this.line(at, [e.x + e.d[0] * e.len, e.y + e.d[1] * e.len, e.z + e.d[2] * e.len], e.w?.rail ? 0xe05bff : 0xffe37a, 0.04 + 0.05 * e.pow, e.w?.rail ? 0.6 : 0.3);
   }
   bolt(e, at) {
     let a = at;
@@ -139,6 +145,91 @@ export class Effects {
   }
   flesh(e) {
     this.sparks.add(e.x, e.y, e.z, e.kills ? 22 : 10, e.vest ? 0xbfc9d4 : 0xc23a2e, 3.4, 0.5);
+  }
+  // from the clouds to the ground, never twice the same way
+  lightning(e) {
+    const way = (from, to, bends, thick) => {
+      let a = from;
+      for (let i = 1; i <= bends; i++) {
+        const k = i / bends,
+          j = i === bends ? 0 : 1.6,
+          b = from.map((v, n) => v + (to[n] - v) * k + (n === 1 ? 0 : (R() - 0.5) * 2 * j));
+        this.line(a, b, 0xffffff, thick, 0.55);
+        this.line(a, b, 0x6a6cff, thick * 2.6, 0.45);
+        if (thick > 0.1 && R() < 0.35) way(b, [b[0] + (R() - 0.5) * 12, Math.max(e.y + 3, b[1] - 9), b[2] + (R() - 0.5) * 12], 4, thick * 0.4);
+        a = b;
+      }
+    };
+    way([e.x + (R() - 0.5) * 8, e.y + 48, e.z + (R() - 0.5) * 8], [e.x, e.y, e.z], 11, 0.2);
+    this.ring(e.x, e.y + 0.1, e.z, STORM.r, 0xcfe2ff, 0.45);
+    this.stage.light(e.x, e.y + 3, e.z, 0xcfe0ff, 900, 60, 0.45);
+    this.sparks.add(e.x, e.y + 0.2, e.z, 70, 0xe6f0ff, 12, 0.8);
+  }
+  clang(e) {
+    this.sparks.add(e.x, e.y, e.z, 12, 0xffe08a, 4, 0.3);
+  }
+  wreck(e) {
+    this.sparks.add(e.x, e.y, e.z, 26, e.id === 'crate' ? 0xc8322b : 0x7d8994, 5, 0.7);
+    this.sparks.add(e.x, e.y, e.z, 18, e.id === 'crate' ? 0x5a3214 : 0xffb14a, 4, 0.8);
+  }
+  zapped(e) {
+    this.stage.light(e.x, e.y, e.z, 0x8fe8ff, 12, 6, 0.08);
+  }
+  // crates and turrets
+  built(g, dt) {
+    const L = g.crates || [];
+    if (this.pile !== L || this.pileN !== L.length || this.pileB !== g.built) {
+      this.pile = L;
+      this.pileN = L.length;
+      this.pileB = g.built;
+      if (!this.crates || this.crates.instanceMatrix.count < L.length) {
+        if (this.crates) {
+          this.scene.remove(this.crates);
+          this.crates.dispose();
+        }
+        this.crates = new THREE.InstancedMesh(crateShape(), crateMat, Math.max(64, L.length * 2));
+        this.crates.castShadow = this.crates.receiveShadow = true;
+        this.crates.frustumCulled = false;
+        this.scene.add(this.crates);
+      }
+      const m = new THREE.Matrix4();
+      L.forEach((b, i) => this.crates.setMatrixAt(i, m.makeTranslation((b.x0 + b.x1) / 2, b.y0, (b.z0 + b.z1) / 2)));
+      this.crates.count = L.length;
+      this.crates.instanceMatrix.needsUpdate = true;
+    }
+    this.sync(
+      this.guns,
+      g.turrets || [],
+      (t) => t.id,
+      (t) => {
+        const o = turret(t.side);
+        o.traverse((q) => (q.castShadow = true));
+        return o;
+      },
+      (o, t) => {
+        o.position.set(t.x, t.y, t.z);
+        const h = o.userData.head;
+        if (t.foe) {
+          const x = t.foe.x - t.x,
+            z = t.foe.z - t.z,
+            to = Math.atan2(-x, -z) - h.rotation.y;
+          h.rotation.y += Math.atan2(Math.sin(to), Math.cos(to)) * Math.min(1, dt * 12);
+          h.rotation.x += (Math.atan2(t.foe.y + 1 - t.y - 1, Math.hypot(x, z)) - h.rotation.x) * Math.min(1, dt * 12);
+          h.rotation.order = 'YXZ';
+        } else h.rotation.y += dt * 0.7;
+        o.userData.eye.material.color.set(t.foe ? 0xff3b2a : 0x67f0ff);
+      },
+    );
+  }
+  planned(g, p) {
+    const id = p?.cur === 6 && g.held(p)?.id,
+      s = id && g.spotFor(p, id);
+    this.plan.visible = !!s;
+    if (!s) return;
+    const { w, h } = BUILD[id];
+    this.plan.scale.set(w, h, w);
+    this.plan.position.set(s.x, s.y + h / 2 + 0.01, s.z);
+    this.plan.material.color.set(s.ok ? 0x7dff8a : 0xff5a4a);
   }
   burst(e) {
     this.boom(e, e.w.blast, e.w.rocket ? 0xffa347 : 0xff7a4a);
@@ -189,6 +280,13 @@ export class Effects {
       }
   }
   makeShot({ w }) {
+    if (w.head) return lasseHead(w.orb * 2.1);
+    if (w.bill) return bill(0.42);
+    if (w.id === 'turretshot') {
+      const m = new THREE.Mesh(ball, plain(0x8ff0ff));
+      m.scale.setScalar(0.09);
+      return m;
+    }
     if (w.orb) {
       const m = new THREE.Mesh(ball, plain(0xff7a3a));
       m.scale.setScalar(w.orb * 0.8);
@@ -209,7 +307,10 @@ export class Effects {
     m.scale.set(0.03, 0.03, w.seek ? 0.08 : 0.35);
     return m;
   }
-  update(g, dt, eye) {
+  // builder: the player whose eyes you look through, when they may build
+  update(g, dt, eye, builder = null) {
+    this.built(g, dt);
+    this.planned(g, builder);
     this.sync(
       this.shots,
       g.shots,
@@ -223,6 +324,14 @@ export class Effects {
           o.scale.set((k.r0 + (k.r1 - k.r0) * Math.min(1, s.dist / k.len)) * 2, 0.5, 0.08);
         }
         if (s.w.back) o.children[0].rotation.y += dt * 25;
+        if (s.w.head) o.children[0].rotation.set(Math.sin(s.dist * 0.5) * 0.3, Math.PI + s.dist * 0.55, Math.sin(s.dist * 0.7) * 0.35); // turns, so everyone sees the face
+        if (s.w.bill) {
+          // it spins flat like a card, and tips over as it gets slower
+          const v = Math.hypot(s.vx, s.vz) / s.w.speed;
+          o.rotation.set((1 - v) * 0.9 * Math.sin(s.dist * 1.1), 0, (1 - v) * 1.1 * Math.cos(s.dist * 0.8));
+          o.children[0].rotation.y += dt * (6 + 22 * v);
+        }
+        if (s.w.id === 'turretshot') this.sparks.add(s.x, s.y, s.z, 1, 0x67d8ff, 0.5, 0.3, 0);
         if (s.w.rocket) this.sparks.add(s.x, s.y, s.z, 1, 0xcfcfcf, 0.8, 0.6, 0);
       },
     );
@@ -243,7 +352,7 @@ export class Effects {
       (s) => makeWeapon(s.it.id).group,
       (o, s) => {
         o.position.set(s.x, s.y + 0.03, s.z);
-        o.rotation.set(0, s.yaw || 0, s.it.id === 'bomb' ? 0 : Math.PI / 2);
+        o.rotation.set(0, s.yaw || 0, ['bomb', 'bill', 'fastkit'].includes(s.it.id) ? 0 : Math.PI / 2);
       },
     );
     this.sync(
@@ -266,6 +375,11 @@ export class Effects {
         o.position.set(c.x, c.y + (c.kind === 'fog' || c.kind === 'poison' ? 1 : 0.05), c.z);
         o.scale.set(r * k + 0.01, r * flat * k + 0.01, r * k + 0.01);
         o.material.opacity = o.userData.a * Math.min(1, Math.max(0, left / 0.7));
+        if (c.kind === 'bigfart' && R() < dt * 45) {
+          const a = R() * 6.28,
+            q = Math.sqrt(R()) * c.r;
+          this.sparks.add(c.x + Math.sin(a) * q, c.y - 0.6 + R() * 1.6, c.z + Math.cos(a) * q, 2, R() < 0.5 ? 0xa39a2c : 0x6d7a1c, 1.2, 1.1, -1.2);
+        }
         if (c.kind === 'burn' && R() < dt * 30)
           this.sparks.add(c.x + (R() - 0.5) * c.r * 1.6, c.y + 0.1, c.z + (R() - 0.5) * c.r * 1.6, 2, 0xffa03a, 1.4, 0.7, -2);
       },

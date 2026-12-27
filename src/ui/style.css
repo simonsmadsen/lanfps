@@ -587,9 +587,14 @@ kbd {
   color: var(--fg);
   display: flex;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 0 6px;
   font-size: 16px;
   align-items: baseline;
+  overflow-wrap: break-word;
+}
+#shop .it .nm {
+  min-width: 0;
 }
 #shop .it small {
   color: var(--accent);
@@ -1696,37 +1701,37 @@ input:focus-visible {
     margin-top: 0;
   }
 }
-/* the grenades: picture at the side, name over price */
-#shop .cols > div:nth-child(8) .it {
+/* gear and grenades: picture at the side, name over price */
+#shop .cols > div:nth-child(n + 7) .it {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 58px;
   padding: 4px 8px;
 }
-#shop .cols > div:nth-child(8) .it .ic {
+#shop .cols > div:nth-child(n + 7) .it .ic {
   width: 38px;
   height: 44px;
   flex: none;
   object-fit: cover;
 }
-#shop .cols > div:nth-child(8) .it .nm {
+#shop .cols > div:nth-child(n + 7) .it .nm {
   display: block;
   line-height: 1.15;
 }
-#shop .cols > div:nth-child(8) .it small {
+#shop .cols > div:nth-child(n + 7) .it small {
   display: block;
   margin-top: 1px;
 }
 @media (max-height: 760px) {
-  #shop .cols > div:nth-child(8) .it {
+  #shop .cols > div:nth-child(n + 7) .it {
     min-height: 50px;
     font-size: 15px;
   }
-  #shop .cols > div:nth-child(8) .it .nm {
+  #shop .cols > div:nth-child(n + 7) .it .nm {
     font-size: 15px;
   }
-  #shop .cols > div:nth-child(8) .it .ic {
+  #shop .cols > div:nth-child(n + 7) .it .ic {
     height: 40px;
     width: 32px;
   }

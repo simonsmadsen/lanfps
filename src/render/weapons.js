@@ -3,6 +3,7 @@
 // To use a real model, load it (for example with GLTFLoader) and return it from makeWeapon instead.
 import * as THREE from 'three';
 import { W } from '../sim/weapons.js';
+import { SPECIAL } from './gadgets.js';
 
 const DARK = 0x33383e,
   GREY = 0x6c757d,
@@ -104,6 +105,10 @@ export function makeWeapon(id) {
     cap.scale.set(0.04, 0.05, 0.04);
     cap.position.y = 0.08;
     group.add(cap);
+  } else if (SPECIAL[id]) {
+    const m = SPECIAL[id]();
+    group.add(m);
+    far = new THREE.Box3().setFromObject(m).min.z;
   } else
     for (const [x, y, z, px, py, pz, col] of SHAPES[id] || SHAPES.pistol) {
       const m = new THREE.Mesh(cube, solid(col));

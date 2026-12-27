@@ -216,6 +216,9 @@ export const room = {
         Math.round((o.yaw || 0) * 100) / 100,
       ]),
       cl: g.clouds.map((c) => [id(c), c.kind, c.x, c.y, c.z, c.r, c.t0, c.t1, c.by.id]),
+      // what people built: only looked at again when something changed
+      cr: g.crates.map((b) => [b.id, b.x0 + 0.5, Math.round(b.y0 * 1000) / 1000, b.z0 + 0.5]),
+      tu: g.turrets.map((b) => [b.id, b.x, Math.round(b.y * 1000) / 1000, b.z, b.side, b.foe ? b.foe.id : -1]),
       sp: ['atk', 'def'].map((t) =>
         g.councils[t].recent(1.5).map((s) => [s.q.id, Math.round(s.x * 10) / 10, Math.round(s.z * 10) / 10, Math.round(s.t * 10) / 10]),
       ),
@@ -345,7 +348,8 @@ export function hear({ k, id, name, m }) {
     }
     return;
   }
-  if (m.k === 'sel' && [1, 2, 3, 4, 5].includes(m.s)) g.select(b, m.s);
+  if (b.charm && b.charm.h !== p) return; // someone else moves your hands right now
+  if (m.k === 'sel' && [1, 2, 3, 4, 5, 6].includes(m.s)) g.select(b, m.s);
   else if (m.k === 'buy' && typeof m.id === 'string') {
     try {
       g.buy(b, m.id);

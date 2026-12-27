@@ -28,7 +28,7 @@ export class Hands {
     if (id === 'dual') {
       hand(-0.08);
       hand(0.08);
-    } else hand(0);
+    } else if (id !== 'shield') hand(0);
     w.group.visible = false;
     this.root.add(w.group);
     return (this.all[id] = w);
@@ -73,6 +73,22 @@ export class Hands {
       x = 0.12;
       rz = -0.3;
       z -= 0.12;
+    }
+    if (id === 'shield') {
+      x = 0;
+      y = -0.14;
+      z = -0.95;
+      ry = 0;
+    }
+    if (id === 'lasse') {
+      x = 0.27;
+      y = -0.27;
+      z = -0.6;
+    }
+    if (w.mode === 'build') {
+      x = 0.3;
+      y = -0.3;
+      z = -0.75;
     }
     // taking it out, putting in a new magazine, and planting or defusing: down and up again
     const out = Math.min(1, Math.max(0, (t - p.drawAt) / 0.28));

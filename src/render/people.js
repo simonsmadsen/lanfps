@@ -111,6 +111,10 @@ export class Body {
       busy = p.reloadEnd || p.use ? 0.5 : 0;
     this.hold.position.set(0.13, hy, -0.38 + lean + (melee ? -kick * 0.35 : kick * 0.06) + (p.draw || 0) * 0.05);
     this.hold.rotation.set(p.pitch - busy + (melee ? -kick * 0.8 : 0), 0, 0);
+    if (this.id === 'shield') {
+      this.hold.position.set(0, hy, -0.42 + lean);
+      this.hold.rotation.set(0, 0, 0);
+    }
     this.arms.forEach((m, i) => {
       const sx = i ? 0.25 : -0.25,
         hx = i ? 0.15 : 0.05,

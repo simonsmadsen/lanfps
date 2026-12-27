@@ -26,6 +26,11 @@ export const slow = (p, t) => ({
   ar: p.armor,
   he: +p.helm,
   cx: +p.kit,
+  fk: +!!p.fast,
+  bc: p.crates,
+  tu: p.turrets,
+  bi: p.buildI || 0,
+  cm: p.charm ? [r3(p.charm.until), p.charm.h.id] : 0,
   pr: gun(p.prim),
   sd: gun(p.side),
   po: p.nades,
@@ -86,8 +91,11 @@ const undo = {
   bs: 'blindStart',
   bu: 'blindUntil',
   pg: 'ping',
+  bc: 'crates',
+  tu: 'turrets',
+  bi: 'buildI',
 };
-const yes = { hu: 'human', b: 'brain', al: 'alive', he: 'helm', cx: 'kit', ch: 'bomb', hv: 'heavy' };
+const yes = { hu: 'human', b: 'brain', al: 'alive', he: 'helm', cx: 'kit', fk: 'fast', ch: 'bomb', hv: 'heavy' };
 export function patch(p, d, byId) {
   for (const k in d) {
     const v = d[k];
@@ -98,6 +106,7 @@ export function patch(p, d, byId) {
     else if (k === 'jo') p.jolt = v || null;
     else if (k === 'fa') p.fall = v || null;
     else if (k === 'us') p.use = v ? { ...v, t: 0 } : null;
+    else if (k === 'cm') p.charm = v ? { until: v[0], h: byId(v[1]) } : null;
     else if (k === 'dr') p.driver = v < 0 ? null : byId(v);
   }
 }
