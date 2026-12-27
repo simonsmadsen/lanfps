@@ -28,7 +28,7 @@ export class Hud {
     add('dark', '<div id="dark"><u></u></div>');
     add('tags', '<div id="tags"></div>');
     add('hit', '<div id="hit"></div>');
-    add('top', '<div id="top"><div class="pips"></div><div class="sc"></div><div id="clock"></div><div class="sc"></div><div class="pips"></div></div>');
+    add('top', '<div id="top"><div class="pips"></div><div class="sc"></div><div id="clock"></div><div class="sc"></div><div class="pips"></div><div id="mount"></div></div>');
     add('radar', '<canvas id="radar" width="416" height="416"></canvas>');
     add('place', '<div id="place" class="sh"></div>');
     add('money', '<div id="money" class="sh"></div>');
@@ -359,6 +359,9 @@ export class Hud {
       'innerHTML',
     );
     S(ck, 'cc', planted ? 'sign' : g.phase === 'live' && s <= 10 ? 'red' : '', 'className');
+    const [mc, mt] = this.mountState(me);
+    S(T[5], 'mc', mc, 'className');
+    S(T[5], 'mt', mt, 'innerHTML');
     this.radar(v);
     S(q.place, 'pl', g.place(v));
     S(q.money, 'g', `$${(me.driver || me).money.toLocaleString('en')}`);
@@ -366,9 +369,10 @@ export class Hud {
     S(h.children[0], 'hp', Math.max(0, v.hp));
     S(h.querySelector('u').style, 'hw', Math.max(0, v.hp) + '%', 'width');
     S(h, 'hc', 'stat' + (v.hp <= 25 ? ' low' : ''), 'className');
-    S(a.children[0], 'ar', v.armor);
-    S(a.children[1], 'al', v.helm ? 'Vest and helmet' : 'Vest');
-    S(a.querySelector('u').style, 'aw', v.armor + '%', 'width');
+    const guard = v.guard || 0;
+    S(a.children[0], 'ar', v.armor + guard);
+    S(a.children[1], 'al', (v.helm ? 'Vest and helmet' : guard && !v.armor ? 'Mount' : 'Vest') + (guard && v.armor ? ' + mount' : ''));
+    S(a.querySelector('u').style, 'aw', Math.min(100, v.armor + guard) + '%', 'width');
     const it = g.held(v),
       w = it && W[it.id];
     S(q.fps, 'fpc', opt.showFps ? 'sh' : 'hide', 'className');
@@ -397,6 +401,8 @@ export class Hud {
       ]);
     if (v.bomb) sl.push([5, W.bomb.name]);
     if (v.kit) sl.push([0, GEAR.kit.name]);
+    if (v.saddle) sl.push([0, GEAR.saddle.name]);
+    if (v.barding) sl.push([0, GEAR.barding.name]);
     S(q.slots, 'sl', sl.map(([n, x]) => `<div class="${v.cur === n ? 'on' : ''}">${x}<kbd>${n || ''}</kbd></div>`).join(''), 'innerHTML');
     // crosshair
     const scoped = v.zoom > 0;
@@ -431,6 +437,10 @@ export class Hud {
     if (v === me && me.alive && !u) {
       if (g.canPlant(me)) tip = 'Hold ' + K('use') + ' to plant the bomb';
       else if (g.canDefuse(me)) tip = 'Hold ' + K('use') + ' to defuse the bomb';
+      else if (g.canPlant(me, true)) tip = 'Hold ' + K('use') + ' to get off and plant the bomb';
+      else if (g.canDefuse(me, true)) tip = 'Hold ' + K('use') + ' to get off and defuse the bomb';
+      else if (g.halted(me)) tip = 'Your horse needs a moment. A saddle prevents this';
+      else if (g.phase !== 'freeze' && g.mountNear(me)) tip = K('use') + ' gets on the mount';
       else if (g.phase === 'freeze' && !this.shopOpen) tip = K('buy') + ' opens the shop';
       else if (g.phase === 'warmup' && g.net?.room && !this.shopOpen)
         tip =
@@ -542,6 +552,19 @@ export class Hud {
     h.className = kill ? 'kill' : '';
     h.animate([{ opacity: 1 }, { opacity: 0 }], { duration: kill ? 420 : 200, easing: 'ease-in' });
   }
+  // your own team's mount: when it comes, and who has it. [class, text]
+  mountState(me) {
+    const g = this.g,
+      team = me.team;
+    if (me.ghost || (g.phase !== 'live' && g.phase !== 'planted')) return ['hide', ''];
+    const p = g.players.find((q) => q.alive && q.mount === team);
+    if (p) return p.team === team ? ['used', `Mount: <b>${p === me ? 'You' : esc(p.name)}</b>`] : ['lost', 'Mount: <b>Stolen</b>'];
+    if (g.mounts.some((m) => m.team === team)) return ['free', 'Mount: <b>Free</b>'];
+    const left = g.liveAt + RULES.mountAt - g.time;
+    // online it may show up a moment late
+    if (left > -0.5) return ['', `Mount in <b>${Math.max(1, Math.ceil(left))}</b>`];
+    return ['lost', 'Mount: <b>Dead</b>'];
+  }
   banner(h, p = '', t = 3.4, c = '') {
     const b = this.q.banner;
     b.children[0].textContent = h;
@@ -588,7 +611,7 @@ export class Hud {
   fillShop() {
     const g = this.g,
       p = this.me,
-      k = [p.money, p.nades.join(), p.prim?.id, p.side?.id, p.armor, p.helm, p.kit, this.cat, this.info].join('|');
+      k = [p.money, p.nades.join(), p.prim?.id, p.side?.id, p.armor, p.helm, p.kit, p.saddle, p.barding, this.cat, this.info].join('|');
     if (this.cache.shop === k) return;
     this.cache.shop = k;
     const own = (id) =>
@@ -596,6 +619,7 @@ export class Hud {
       p.side?.id === id ||
       p.nades.includes(id) ||
       (id === 'kit' && p.kit) ||
+      ((id === 'saddle' || id === 'barding') && p[id]) ||
       (id === 'vest' && p.armor >= 100) ||
       (id === 'helm' && p.helm);
     const i = this.info,
@@ -638,6 +662,8 @@ export class Hud {
         this.me.armor,
         this.me.helm,
         this.me.kit,
+        this.me.saddle,
+        this.me.barding,
         this.cat,
         this.info,
       ].join('|');

@@ -622,6 +622,8 @@ export const GEAR = {
   vest: { name: 'Vest', cost: 650, about: 'Takes about a third of the damage to the body.' },
   helm: { name: 'Vest and Helmet', cost: 1000, about: 'Guards the head as well.' },
   kit: { name: 'Defuse Kit', cost: 400, team: 'def', about: 'Defuse in 5 seconds instead of 10.' },
+  saddle: { name: 'Saddle', cost: 400, about: 'Ride 50% faster than you run. Without one it is only 10%, and the horse stops to relieve itself every 10 seconds.' },
+  barding: { name: 'Horse Armour', cost: 650, about: 'Your mount gives 100 extra shield instead of 25, on top of your vest.' },
 };
 export const SHOP = [
   { title: 'Pistols', items: ['pistol', 'dual', 'javelin', 'dart', 'bolter'] },
@@ -630,19 +632,22 @@ export const SHOP = [
   { title: 'Rifles', items: ['carbine', 'rifle'] },
   { title: 'Special', items: ['swarm', 'plasma', 'cryo', 'arc'] },
   { title: 'Heavy', items: ['cluster', 'charge', 'sniper', 'launcher'] },
-  { title: 'Gear', items: ['vest', 'helm', 'kit'] },
+  { title: 'Gear', items: ['vest', 'helm', 'kit', 'saddle', 'barding'] },
   { title: 'Grenades', items: ['blind', 'fire', 'poison', 'fog', 'bouncer', 'slowfield', 'vortex'] },
 ];
 export const costOf = (id, p) => {
   if (id === 'helm' && p && p.armor >= 100 && !p.helm) return 350;
   return (W[id] || GEAR[id]).cost;
 };
+// the vest, and on top of it what a mount gives its rider
+export const shieldOf = (p) => p.armor + (p.guard || 0);
 export function damage(w, dist, part, target, base = w.dmg) {
   let d = base * Math.pow(w.fall ?? 1, dist / 12.7) * PART[part];
   const covered = part === 'head' ? target.helm : part !== 'legs';
-  if (covered && target.armor > 0) {
+  const shield = shieldOf(target);
+  if (covered && shield > 0) {
     const through = d * w.pen,
-      eaten = Math.min(target.armor, (d - through) * 0.5);
+      eaten = Math.min(shield, (d - through) * 0.5);
     return { hp: Math.floor(through), armor: Math.ceil(eaten), covered: true };
   }
   return { hp: Math.floor(d), armor: 0, covered: false };

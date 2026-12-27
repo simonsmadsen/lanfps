@@ -10,6 +10,7 @@ import { spawns, sites, useMap, buildMap, MAPS, GW, GH } from './sim/map.js';
 import { Stage } from './render/stage.js';
 import { buildScenery } from './render/scenery.js';
 import { Body, COLOR } from './render/people.js';
+import { Mounts } from './render/mounts.js';
 import { Hands } from './render/hands.js';
 import { Effects, setParticles } from './render/effects.js';
 import { makeIcons } from './render/icons.js';
@@ -53,6 +54,7 @@ Object.assign(snd.mix, { fx: opt.vfx, music: opt.vmus });
 const hud = new Hud(ui),
   fx = new Effects(stage),
   hands = new Hands(stage.hands);
+const mounts = new Mounts(stage.scene);
 let g = null,
   me = null,
   fallen = null,
@@ -319,7 +321,7 @@ const body = sheet.querySelector('.body'),
   setBox = document.createElement('div'),
   panel = new Settings(setBox, apply, snd);
 const how = () =>
-  `<div class="how"><section><h3>The bomb</h3><p><b class="atk">Attackers</b> plant the bomb at A or B and guard it for ${RULES.fuse} seconds. <b class="def">Defenders</b> stop them, or defuse it. A team also wins when every enemy is dead. After ${RULES.half} rounds the teams change sides.</p><h3>Together on WiFi</h3><p>Choose Play on WiFi in the menu, then create a server or join one. ${kb('team')} changes team. The host opens the host menu with ${kb('term')} to start the match, change the map, add bots and kick players.</p><h3>Money</h3><p>Kills, rounds and bombs pay money. Spend it in the shop ${kb('buy')} while you stand at your own spawn. Die, and you lose what you carried.</p><h3>Fighting</h3><p>Stand still to aim well. Heads take four times the damage. Hold ${kb('fire')} to draw a bow. Grenades fly when you let go.</p><h3>When you die</h3><p>${kb('fire')} shows the next teammate. ${kb('use')} takes over a bot for the rest of the round.</p></section><section>${ACTIONS.map(([t, L]) => `<h3>${t}</h3>${L.map(([id, l]) => `<div class="hk"><span>${l}</span>${kb(id)}</div>`).join('')}`).join('')}</section></div>`;
+  `<div class="how"><section><h3>The bomb</h3><p><b class="atk">Attackers</b> plant the bomb at A or B and guard it for ${RULES.fuse} seconds. <b class="def">Defenders</b> stop them, or defuse it. A team also wins when every enemy is dead. After ${RULES.half} rounds the teams change sides.</p><h3>Together on WiFi</h3><p>Choose Play on WiFi in the menu, then create a server or join one. ${kb('team')} changes team. The host opens the host menu with ${kb('term')} to start the match, change the map, add bots and kick players.</p><h3>Money</h3><p>Kills, rounds and bombs pay money. Spend it in the shop ${kb('buy')} while you stand at your own spawn. Die, and you lose what you carried.</p><h3>Fighting</h3><p>Stand still to aim well. Heads take four times the damage. Hold ${kb('fire')} to draw a bow. Grenades fly when you let go.</p><h3>Mounts</h3><p>${RULES.mountAt} seconds into a round a mount appears at the mark on the ground in each spawn, in a new place every round. ${kb('use')} gets on and off. With a saddle from the shop it is ${Math.round((RULES.mountSpeed - 1) * 100)}% faster. Without one it is ${Math.round((RULES.mountBare - 1) * 100)}% faster and stops to relieve itself every ${RULES.mountEvery} seconds. It gives ${RULES.mountGuard} extra shield while you ride, or ${RULES.mountArmour} with horse armour. Get off to plant or defuse. Anyone can take a free mount, and it dies with its rider.</p><h3>When you die</h3><p>${kb('fire')} shows the next teammate. ${kb('use')} takes over a bot for the rest of the round.</p></section><section>${ACTIONS.map(([t, L]) => `<h3>${t}</h3>${L.map(([id, l]) => `<div class="hk"><span>${l}</span>${kb(id)}</div>`).join('')}`).join('')}</section></div>`;
 function openSheet(k) {
   snd.page();
   sheet.querySelector('h2').textContent = { set: 'Settings', how: 'How to play', net: 'Play on WiFi' }[k];
@@ -815,6 +817,15 @@ function happen(e, again = false) {
         if (g.phase === 'freeze') intro();
       }
       break;
+    case 'mounts':
+      if (live && me.alive) hud.banner('Your mount is ready', 'It stands at your own spawn', 2.2, me.team);
+      if (live) snd.play('mount');
+      break;
+    case 'ride':
+    case 'unride':
+    case 'relieve':
+      snd.play(e.type, at);
+      break;
     case 'say':
       if (live) {
         hud.say(p, e.text);
@@ -1254,6 +1265,7 @@ function tick(dt, draw = true) {
   cam.updateMatrixWorld();
   if (tv?.kind === 'death') hud.you(tv.of(tv.key.q), cam);
   for (const b of bodies) b.update(G, dt, b.p === hide && !!me);
+  mounts.update(G, dt, me ? hide : null);
   stage.showHands = !!(me && view?.alive && !view.zoom && !window.game?.look3);
   if (stage.showHands) {
     hands.update(G, view, dt, tv || view === me ? look.dx : 0, tv || view === me ? look.dy : 0);

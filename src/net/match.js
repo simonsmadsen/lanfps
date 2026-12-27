@@ -215,6 +215,9 @@ export const room = {
         Math.round(o.z * 100) / 100,
         Math.round((o.yaw || 0) * 100) / 100,
       ]),
+      dp: g.droppings.map((d) => ['x', 'y', 'z'].map((k) => Math.round(d[k] * 100) / 100)),
+      ms: ['atk', 'def'].map((t) => g.mountSpots[t] && ['x', 'y', 'z'].map((k) => Math.round(g.mountSpots[t][k] * 100) / 100)),
+      mt: g.mounts.map((m) => [m.team, Math.round(m.x * 100) / 100, Math.round(m.y * 100) / 100, Math.round(m.z * 100) / 100, Math.round(m.yaw * 100) / 100]),
       cl: g.clouds.map((c) => [id(c), c.kind, c.x, c.y, c.z, c.r, c.t0, c.t1, c.by.id]),
       sp: ['atk', 'def'].map((t) =>
         g.councils[t].recent(1.5).map((s) => [s.q.id, Math.round(s.x * 10) / 10, Math.round(s.z * 10) / 10, Math.round(s.t * 10) / 10]),

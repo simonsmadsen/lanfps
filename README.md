@@ -35,6 +35,7 @@ It prints the address the others open in their browser. One machine holds the ma
 - Rounds, sides, money, a shop, planting and defusing, overtime
 - 22 weapons and a bomb, covering bullets, bows, throwing, melee, rockets, beams, waves, homing shots and more
 - 7 grenades: flash, fire, gas, smoke, bouncing, slow field, vortex
+- A mount for each team, five seconds into the round: faster, with extra shield, and it dies with its rider. It is slow without a saddle from the shop, which also sells horse armour
 - Bots with three levels, who buy, take routes, hold places and use grenades
 - Up to 16 people on a server, with a list of servers, team choice, a host menu and spectators
 - A replay of how you died, and of the best kill in the round
@@ -62,6 +63,8 @@ It prints the address the others open in their browser. One machine holds the ma
 **What weapons look like.** `makeWeapon(id)` in `src/render/weapons.js` returns `{ group, muzzle }`. Return your own model there, and it appears in the hand, on the ground and in the shop.
 
 **Players.** `Body` in `src/render/people.js`. Keep the head where `headOf` in `src/sim/game.js` puts it, because that is where headshots count.
+
+**Mounts.** `makeMount` in `src/render/mounts.js`. When they come, how fast they are and how much shield they give is in `RULES`. They appear at a random free place in the team's `buyZones`, and `makeMark` draws the mark on the ground.
 
 **Your own hands.** `src/render/hands.js`.
 

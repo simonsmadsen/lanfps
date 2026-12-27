@@ -8,6 +8,7 @@ const MIX = ['x', 'y', 'z', 'pitch', 'vx', 'vy', 'vz', 'h', 'crouch', 'punchP', 
   SET = [
     'hp',
     'armor',
+    'guard',
     'zoom',
     'shotAt',
     'reloadStart',
@@ -24,7 +25,7 @@ const MIX = ['x', 'y', 'z', 'pitch', 'vx', 'vy', 'vz', 'h', 'crouch', 'punchP', 
     'cur',
     'nadeI',
   ],
-  YES = ['alive', 'ground', 'helm', 'heavy', 'bomb', 'kit'];
+  YES = ['alive', 'ground', 'helm', 'heavy', 'bomb', 'kit', 'saddle', 'barding'];
 const M = MIX.length,
   S = SET.length,
   Y = YES.length,
@@ -40,6 +41,9 @@ const HEARD = new Set([
   'step',
   'land',
   'jump',
+  'ride',
+  'unride',
+  'relieve',
   'reload',
   'dry',
   'deploy',
@@ -108,6 +112,7 @@ export class Tape {
         jolt: p.jolt,
         fall: p.fall,
         poisonKind: p.poisonKind,
+        mount: p.mount,
       };
     }
     L.push({
@@ -119,6 +124,8 @@ export class Tape {
       thrown: g.thrown.map((s) => ({ fid: s.fid, id: s.id, by: s.by, x: s.x, y: s.y, z: s.z, fuse: s.fuse })),
       clouds: g.clouds.slice(),
       items: g.items.slice(),
+      mounts: g.mounts.slice(),
+      droppings: g.droppings.slice(),
       objective: g.objective,
     });
     if (this.best && !this.best.clip && t > this.best.t + 1.3) this.best.clip = this.cut(this.best.from, t);
@@ -207,7 +214,7 @@ export class Tape {
   }
   zoomed(p, t) {
     const a = this.at(p, t - 0.03);
-    return a ? a.n[a.k + M + 2] > 0 : false;
+    return a ? a.n[a.k + M + SET.indexOf('zoom')] > 0 : false;
   }
   // degrees the aim swung in the third of a second before the shot
   flick(p, t) {
@@ -435,6 +442,7 @@ export class Show {
       p.jolt = o.jolt;
       p.fall = o.fall;
       p.poisonKind = o.poisonKind;
+      p.mount = o.mount;
       p.stepped = 0;
     });
     const glide = (L, R, id) =>
@@ -446,6 +454,8 @@ export class Show {
     G.thrown = glide(A.thrown, B.thrown, 'fid');
     G.clouds = A.clouds.filter((c) => c.t0 <= this.time + 0.02);
     G.items = A.items;
+    G.mounts = A.mounts;
+    G.droppings = A.droppings;
     const r = (G.objective = { ...A.objective });
     if (r.by) r.by = this.of(r.by);
     if (r.defuser) r.defuser = this.of(r.defuser);

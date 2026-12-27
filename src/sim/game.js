@@ -1,7 +1,7 @@
 // Match rules: rounds, economy, combat, grenades and the bomb. No rendering in here.
 import { World } from './world.js';
 import { Nav } from './nav.js';
-import { W, GEAR, GRENADES, THICK, VORTEX, BARE, SHOVE_MAX, costOf, damage, spreadOf } from './weapons.js';
+import { W, GEAR, GRENADES, THICK, VORTEX, BARE, SHOVE_MAX, costOf, damage, shieldOf, spreadOf } from './weapons.js';
 import { GW, GH, facing, sites, spawns, buyZones, inRect, heightOf, zoneName } from './map.js';
 import { Brain, Council } from './bots.js';
 
@@ -11,7 +11,9 @@ const G = 20,
   STOP = 2.4,
   ACCEL = 9,
   AIR_ACCEL = 14,
-  AIR_CAP = 0.8;
+  AIR_CAP = 0.8,
+  TALL = 1.8,
+  RIDING = 2.35; // how high the top of a rider is
 export const RULES = {
   half: 12,
   win: 13,
@@ -27,6 +29,13 @@ export const RULES = {
   max: 16000,
   otHalf: 3,
   otMoney: 10000,
+  mountAt: 5, // seconds into the round
+  mountSpeed: 1.5, // with a saddle
+  mountBare: 1.1, // and without: then it also stops now and then
+  mountEvery: 10,
+  mountStop: 1.8,
+  mountGuard: 25, // shield on top of the vest
+  mountArmour: 100, // the same with horse armour from the shop
 };
 const LOSS = [1400, 1900, 2400, 2900, 3400];
 export const NAMES = [
@@ -126,6 +135,9 @@ export class Game {
     this.items = [];
     this.thrown = [];
     this.clouds = [];
+    this.droppings = []; // what the horses leave behind
+    this.mountSpots = {}; // where they appear this round
+    this.mounts = []; // the ones nobody rides. A rider has the mount's team in p.mount
     this.events = [];
     const names = NAMES.slice().sort(() => this.rand() - 0.5);
     this.online = online;
@@ -205,6 +217,7 @@ export class Game {
   }
   leave(p) {
     if (p.bomb) this.dropBomb(p);
+    if (p.alive) this.getOff(p);
     if (p.body) this.release(p.body);
     this.release(p);
     p.alive = false;
@@ -256,6 +269,10 @@ export class Game {
     this.items = [];
     this.thrown = [];
     this.clouds = [];
+    this.mounts = [];
+    this.mountSpots = {};
+    this.droppings = [];
+    this.mountsOut = true; // only in real rounds
     this.objective = { state: 'none' };
     for (const t in this.councils) {
       this.councils[t].newRound();
@@ -305,6 +322,7 @@ export class Game {
   }
   release(p) {
     if (!p.driver) return;
+    if (p.alive) this.getOff(p); // bots do not ride
     p.driver.body = null;
     p.inbox = null;
     p.brain = p.mind;
@@ -330,6 +348,8 @@ export class Game {
     p.armor = 0;
     p.helm = false;
     p.kit = false;
+    p.saddle = false;
+    p.barding = false;
   }
   floor(x, z) {
     const h = this.world.ray(x, 2.4, z, 0, -1, 0, 6);
@@ -374,6 +394,10 @@ export class Game {
     this.phaseEnd = this.time + R.freeze;
     this.liveAt = 0;
     this.shots.length = this.items.length = this.thrown.length = this.clouds.length = 0;
+    this.mounts = [];
+    this.droppings = [];
+    this.mountSpots = { atk: this.pickSpot('atk'), def: this.pickSpot('def') };
+    this.mountsOut = false;
     this.winner = null;
     const slot = { atk: 0, def: 0 };
     for (const t of ['atk', 'def']) spawns[t].sort(() => this.rand() - 0.5);
@@ -437,6 +461,11 @@ export class Game {
       swing: null,
       drawAt: 0,
       killsRound: 0,
+      mount: null,
+      stopAt: 0,
+      dropped: false,
+      guard: 0,
+      worn: 0,
     });
     for (const it of [p.prim, p.side])
       if (it) {
@@ -508,6 +537,7 @@ export class Game {
     if (id === 'vest' && p.armor >= 100) return 'Already have it';
     if (id === 'helm' && p.armor >= 100 && p.helm) return 'Already have it';
     if (id === 'kit' && p.kit) return 'Already have it';
+    if ((id === 'saddle' || id === 'barding') && p[id]) return 'Already have it';
     if (w && w.mode === 'grenade') {
       if (p.nades.length >= 4) return 'No room for more';
       if (p.nades.filter((q) => q === id).length >= w.max) return 'Carrying the most you can';
@@ -523,7 +553,11 @@ export class Game {
     const w = W[id];
     if (!w) {
       if (id === 'kit') p.kit = true;
-      else {
+      else if (id === 'saddle') p.saddle = true;
+      else if (id === 'barding') {
+        p.barding = true;
+        if (p.mount) p.guard = this.guardOf(p);
+      } else {
         p.armor = 100;
         if (id === 'helm') p.helm = true;
       }
@@ -582,6 +616,7 @@ export class Game {
     this.stepThrown(dt);
     this.stepClouds(dt);
     this.stepItems(dt);
+    this.stepMounts();
     this.stepObjective(dt);
     this.stepPhase(t);
     if (this.online) {
@@ -744,11 +779,12 @@ export class Game {
     // crouch
     const wantC = !!c.duck || (p.use && p.use.kind === 'plant');
     const nc = Math.max(0, Math.min(1, p.crouch + (wantC ? 1 : -1) * dt * 7));
-    const nh = 1.8 - 0.55 * nc;
+    const tall = p.mount ? RIDING : TALL,
+      nh = Math.max(p.h - dt * 4, Math.min(p.h + dt * 4, tall - 0.55 * nc)); // getting on and off takes a moment
     if (nh <= p.h || !this.world.body(p, p.x, p.y + 0.005, p.z, nh)) {
       p.crouch = nc;
       p.h = nh;
-    } else p.crouch = (1.8 - p.h) / 0.55;
+    } else p.crouch = Math.max(0, Math.min(1, (tall - p.h) / 0.55));
 
     // movement
     let f = c.f || 0,
@@ -758,10 +794,12 @@ export class Game {
       f /= l;
       s /= l;
     }
-    if (frozen || p.use) {
+    const halt = this.halted(p);
+    if (frozen || p.use || halt) {
       f = s = 0;
     }
     let max = w.move * (p.zoom ? 0.55 : 1) * (p.draw > 0.1 && w.mode === 'bow' ? 0.72 : 1);
+    if (p.mount) max *= p.saddle ? RULES.mountSpeed : RULES.mountBare;
     if (c.walk && p.crouch < 0.5) max *= 0.5;
     max *= 1 - 0.66 * p.crouch;
     if (t < p.slowUntil) max *= 0.8;
@@ -777,7 +815,7 @@ export class Game {
       wx /= wl;
       wz /= wl;
     }
-    const jump = c.jump && !frozen && !p.use;
+    const jump = c.jump && !frozen && !p.use && !halt;
     if (!frozen && this.climb(p, c, wx, wz, wl, jump, dt)) return;
     if (jump && p.ground && !p.wasJump) {
       p.vy = JUMP;
@@ -853,7 +891,7 @@ export class Game {
       return d > -0.05 && d < 0.75 && Math.abs((p.x - l.x) * l.nz - (p.z - l.z) * l.nx) < 0.6 && p.y > l.y0 - 0.1 && p.y < l.y1 + 0.04;
     });
     p.rung = 0;
-    if (!L || p.use || p.offAt > this.time) return false;
+    if (!L || p.use || p.mount || p.offAt > this.time) return false;
     const into = -(wx * L.nx + wz * L.nz) * Math.min(1, wl);
     let up = c.climb || (into > 0.25 ? (p.pitch > -0.65 ? into : -into) : into < -0.25 ? into : 0);
     if (p.ground && up <= 0) return false;
@@ -1315,8 +1353,11 @@ export class Game {
     if (p && this.phase === 'end' && this.time > this.endAt + 2.2) return; // everyone is watching the replay by now
     n = Math.min(n, q.hp);
     q.hp -= n;
-    const vest = q.armor;
-    q.armor = Math.max(0, q.armor - armor);
+    const vest = q.armor,
+      soft = Math.min(q.guard || 0, armor); // the mount's shield goes first
+    q.guard = (q.guard || 0) - soft;
+    q.worn = (q.worn || 0) + soft;
+    q.armor = Math.max(0, q.armor - (armor - soft));
     if (!q.armor) {
       q.helm = false;
       if (vest > 0) this.emit('broke', { q });
@@ -1334,6 +1375,9 @@ export class Game {
   }
   kill(q, p, how, part) {
     q.alive = false;
+    q.mount = null; // it dies with its rider
+    q.guard = 0;
+    q.h = Math.min(q.h, TALL);
     q.deadAt = this.time;
     q.d++;
     q.use = null;
@@ -1852,7 +1896,7 @@ export class Game {
           const dd = Math.hypot(q.x - s.x, q.y + 0.9 - s.y, q.z - s.z);
           if (dd > 5.2 || !(this.world.clear(s.x, s.y + 0.1, s.z, q.x, q.y + 1.1, q.z) || this.world.clear(s.x, s.y + 0.1, s.z, q.x, q.y + 1.6, q.z))) continue;
           const n = 96 * (1 - (dd / 5.2) ** 1.6),
-            arm = q.armor > 0;
+            arm = shieldOf(q) > 0;
           this.shove(q, [q.x - s.x, 0, q.z - s.z], 10.5 * (1 - dd / 5.2) * (arm ? 1 : 1.4), null);
           this.hurt(q, s.by, Math.floor(n * (arm ? 0.6 : 1)), 'fire', null, arm ? Math.ceil(n * 0.2) : 0);
         }
@@ -1875,7 +1919,7 @@ export class Game {
       const D = Math.hypot(q.x - x, q.y + 0.9 - y, q.z - z);
       if (D > r || !(this.world.clear(x, y + 0.1, z, q.x, q.y + 1.1, q.z) || this.world.clear(x, y + 0.1, z, q.x, q.y + 1.6, q.z))) continue;
       const n = dmg * (1 - (D / r) ** 1.7) * (q === by ? 0.5 : 1),
-        arm = q.armor > 0;
+        arm = shieldOf(q) > 0;
       this.shove(q, [q.x - x, 0, q.z - z], push * (1 - D / r) * (arm ? 1 : 1.4), null);
       this.hurt(q, by, Math.floor(n * (arm ? 0.64 : 1)), how, null, arm ? Math.ceil(n * 0.2) : 0);
     }
@@ -2073,18 +2117,133 @@ export class Game {
     return true;
   }
 
+  // ---------------------------------------------------------------- mounts
+  // a free place in the team's own area, away from where people start and from the last one
+  pickSpot(team) {
+    const b = buyZones[team],
+      was = this.mountSpots[team],
+      y0 = this.floor(...spawns[team][0]),
+      room = 1.3;
+    for (let i = 0; i < 200; i++) {
+      const x = b.x0 + room + this.rand() * (b.x1 - b.x0 - room * 2),
+        z = b.z0 + room + this.rand() * (b.z1 - b.z0 - room * 2),
+        y = this.floor(x, z);
+      if (Math.abs(y - y0) > 0.3 || this.world.overlap(x - room, y + 0.1, z - room, x + room, y + RIDING, z + room)) continue;
+      if (spawns[team].some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 1.6)) continue;
+      if (was && Math.hypot(was.x - x, was.z - z) < 5) continue;
+      return { x, y, z };
+    }
+    const [x, z] = spawns[team][0];
+    return { x, y: y0, z };
+  }
+  // the place to mark on the ground while the mount is on its way
+  spotOf(team) {
+    const soon = this.phase === 'freeze' || (this.phase === 'live' && this.time < this.liveAt + RULES.mountAt + 0.5);
+    return (soon && !this.mounts.some((m) => m.team === team) && !this.players.some((p) => p.mount === team) && this.mountSpots[team]) || null;
+  }
+  // the horse stands still for a moment. Your own screen works this out too, so it must only depend on p and the time
+  halted(p) {
+    return !!p.mount && !p.saddle && this.time >= p.stopAt && this.time < p.stopAt + RULES.mountStop;
+  }
+  // One for each team, a moment into the round. It has no health: it dies with whoever rides it.
+  stepMounts() {
+    for (const p of this.players) {
+      if (!p.alive || !p.mount) continue;
+      const into = this.time - p.stopAt;
+      if (into > 0.8 && !p.dropped) {
+        p.dropped = true;
+        if (!p.saddle) this.relieve(p);
+      }
+      if (into >= RULES.mountStop) {
+        p.stopAt += RULES.mountEvery;
+        p.dropped = false;
+      }
+    }
+    if (this.mountsOut || this.phase !== 'live' || this.time < this.liveAt + RULES.mountAt) return;
+    this.mountsOut = true;
+    for (const team of ['atk', 'def']) {
+      this.mounts.push({ team, ...this.mountSpots[team], yaw: facing[team], worn: 0, left: RULES.mountEvery, dropped: false });
+    }
+    this.emit('mounts');
+  }
+  // behind the horse, or right under it when there is a wall
+  relieve(p) {
+    let x = p.x + Math.sin(p.yaw) * 1.05,
+      z = p.z + Math.cos(p.yaw) * 1.05;
+    if (!this.world.clear(p.x, p.y + 1, p.z, x, p.y + 1, z)) {
+      x = p.x;
+      z = p.z;
+    }
+    const h = this.world.ray(x, p.y + 0.9, z, 0, -1, 0, 30);
+    this.droppings.push({ x, y: h ? p.y + 0.9 - h.t : p.y, z });
+    this.emit('relieve', { p });
+  }
+  // the free mount within reach, if any
+  mountNear(p) {
+    if (!p.alive || p.mount || !p.human) return null;
+    let best = null,
+      bd = 2.2;
+    for (const m of this.mounts) {
+      const d = Math.hypot(m.x - p.x, m.z - p.z);
+      if (d < bd && Math.abs(m.y - p.y) < 1.2 && this.world.clear(p.x, p.y + 1, p.z, m.x, m.y + 1, m.z)) {
+        bd = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+  // The mount remembers what its shield has taken, so nobody gets a fresh one by getting off and on again
+  guardOf(p) {
+    return Math.max(0, (p.barding ? RULES.mountArmour : RULES.mountGuard) - p.worn);
+  }
+  getOn(p) {
+    const m = this.mountNear(p);
+    if (!m) return false;
+    this.mounts = this.mounts.filter((o) => o !== m);
+    p.mount = m.team;
+    p.worn = m.worn;
+    p.guard = this.guardOf(p);
+    p.stopAt = this.time + m.left; // getting off and on again does not start it over
+    p.dropped = m.dropped;
+    this.emit('ride', { p });
+    return true;
+  }
+  // it stays beside you, as worn as it is, for anyone to take
+  getOff(p) {
+    if (!p.mount) return;
+    const sx = Math.cos(p.yaw),
+      sz = -Math.sin(p.yaw);
+    let at = null;
+    for (const k of [-1.1, 1.1, 0]) {
+      const x = p.x + sx * k,
+        z = p.z + sz * k;
+      if (k && (this.world.body(p, x, p.y + 0.5, z, 1.2) || !this.world.clear(p.x, p.y + 1, p.z, x, p.y + 1, z))) continue;
+      const h = this.world.ray(x, p.y + 0.6, z, 0, -1, 0, 30),
+        y = h ? p.y + 0.61 - h.t : p.y;
+      if (k && p.ground && Math.abs(y - p.y) > 0.6) continue;
+      at = { x, y, z };
+      break;
+    }
+    this.mounts.push({ team: p.mount, ...at, yaw: p.yaw, worn: p.worn, left: p.stopAt - this.time, dropped: p.dropped });
+    p.mount = null;
+    p.guard = 0;
+    this.emit('unride', { p });
+  }
+
   // ---------------------------------------------------------------- the bomb
   siteAt(p) {
     for (const k in sites) if (inRect(sites[k], p.x, p.z) && Math.abs(p.y - heightOf(sites[k])) < 0.3) return k;
     return null;
   }
-  canPlant(p) {
-    return this.phase === 'live' && p.bomb && p.ground && this.siteAt(p);
+  // riding: would they be able to, once they get off?
+  canPlant(p, riding = false) {
+    return this.phase === 'live' && !p.mount === !riding && p.bomb && p.ground && this.siteAt(p);
   }
-  canDefuse(p) {
+  canDefuse(p, riding = false) {
     const r = this.objective;
     return (
       this.phase === 'planted' &&
+      !p.mount === !riding &&
       p.team === 'def' &&
       r.state === 'planted' &&
       p.ground &&
@@ -2127,6 +2286,12 @@ export class Game {
       }
       return;
     }
+    // keep holding the key to go on and plant or defuse
+    if (p.mount && c.use && !p.useLatch) {
+      this.getOff(p);
+      p.useLatch = true;
+      return;
+    }
     if (!on || p.useLatch) {
       if (!c.use) p.useLatch = false;
       if (!on) return;
@@ -2152,7 +2317,7 @@ export class Game {
       this.noise(p, 26, 'defuse');
     } else if (c.use && !p.useLatch) {
       p.useLatch = true;
-      if (p.human) this.swapItem(p);
+      if (p.human && !this.swapItem(p)) this.getOn(p);
     }
   }
   stepObjective() {
@@ -2165,7 +2330,7 @@ export class Game {
       if (!q.alive) continue;
       const d = Math.hypot(q.x - r.x, q.y - r.y, q.z - r.z);
       const n = 420 * Math.max(0, 1 - d / 26) ** 2;
-      if (n > 1) this.hurt(q, null, Math.floor(n * (q.armor > 0 ? 0.75 : 1)), 'bomb');
+      if (n > 1) this.hurt(q, null, Math.floor(n * (shieldOf(q) > 0 ? 0.75 : 1)), 'bomb');
     }
     if (this.phase === 'planted') this.finish('atk', 'exploded');
   }
